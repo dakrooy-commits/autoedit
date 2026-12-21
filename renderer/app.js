@@ -1,0 +1,601 @@
+// AutoEdit — central de etapas que aplica tudo direto no Premiere.
+const { ipcRenderer } = require("electron");
+const fs = require("fs");
+const path = require("path");
+const core = (f) => require(path.join(__dirname, "..", "core", f));
+const media = core("media.js");
+const pl = core("pipeline.js");
+const ai = core("ai.js");
+const { buildXmeml } = core("fcpxml.js");
+const { Whisper } = core("whisper.js");
+const { parseSubtitles, mapWordsToSequence } = core("transcript.js");
+const captions = core("captions.js");
+const publish = core("publish.js");
+
+const $ = (id) => document.getElementById(id);
+const S = { paths: null, bridge: { connected: false }, v: null, step: 0, busy: false, onlyCut: false, env: null };
+
+// ---------------------------------------------------------------- ícones
+const ICONS = {
+  home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  cut: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.1 8.1 20 20M8.1 15.9 20 4"/>',
+  gear: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  play: '<path d="m7 4 13 8-13 8z"/>',
+  film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+  chev: '<path d="m9 6 6 6-6 6"/>',
+  check: '<path d="m5 12 5 5L20 7"/>',
+  doc: '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
+};
+function paintIcons(root = document) {
+  root.querySelectorAll("i.ic").forEach((el) => {
+    if (el.dataset.done) return;
+    const name = [...el.classList].find((c) => ICONS[c]);
+    if (name) { el.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[name]}</svg>`; el.dataset.done = "1"; }
+  });
+}
+const ic = (name) => `<i class="ic ${name}"><svg viewBox="0 0 24 24">${ICONS[name]}</svg></i>`;
+
+// ---------------------------------------------------------------- utilidades
+const baseName = (p) => String(p).split(/[\\/]/).pop();
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function fmt(t) { t = Math.max(0, t); const m = Math.floor(t / 60); return `${m}:${String(Math.floor(t % 60)).padStart(2, "0")}`; }
+function log(msg) {
+  const el = $("log");
+  el.textContent += `[${new Date().toLocaleTimeString()}] ${msg}\n`;
+  el.scrollTop = el.scrollHeight;
+}
+function progress(f, label) {
+  const p = $("progress");
+  if (f === null) { p.classList.add("hidden"); return; }
+  p.classList.remove("hidden");
+  p.querySelector(".bar").style.width = `${Math.round(Math.max(0.03, Math.min(1, f)) * 100)}%`;
+  if (label) p.querySelector(".label").textContent = label + (f > 0 && f < 1 ? ` · ${Math.round(f * 100)}%` : "");
+}
+const pref = {
+  get: (k, d) => { const v = localStorage.getItem("ae." + k); return v === null ? d : v; },
+  set: (k, v) => localStorage.setItem("ae." + k, v),
+};
+async function openFiles(filters, multi = false) {
+  const r = await ipcRenderer.invoke("dialog:open", { properties: multi ? ["openFile", "multiSelections"] : ["openFile"], filters });
+  return r.canceled ? [] : r.filePaths;
+}
+const bridge = (cmd, args, timeout) => ipcRenderer.invoke("bridge:request", cmd, args, timeout);
+
+// ---------------------------------------------------------------- vídeo (estado salvo)
+const DEFAULTS = {
+  autoSrt: true, detectRetakes: true, useAI: false, refineAudio: true,
+  breathDb: 20, minPause: 0.3, padIn: 0.10, padOut: 0.18, gapSplit: 0.55, markerWords: "corta",
+  intro: true, outro: true, overlay: true, overlayAll: false, sfx: true, sfxDb: 0, contentOffset: 1.5,
+  alternate: true, overlap: 0.12, bgOn: true, bgPath: null, bgDuration: 0,
+  capMaxChars: 32, capUpper: false, capStripEllipsis: true,
+};
+const STEP_KEYS = ["entender", "decupar", "montagem", "legendas", "publicacao"];
+
+function newVideo(seq, source = "premiere") {
+  const safe = (seq.name || "Video").replace(/[^\wÀ-ú\- ]+/g, "").trim() || "Video";
+  const stamp = new Date().toISOString().slice(0, 10);
+  const dir = path.join(S.paths.documents, "AutoEdit", `${safe} ${stamp}`);
+  fs.mkdirSync(path.join(dir, "cache"), { recursive: true });
+  return { name: seq.name, dir, source, seq, project: S.bridge.info && S.bridge.info.project, settings: { ...DEFAULTS, ...lastSettings() }, done: {}, phrases: [], createdAt: Date.now() };
+}
+function lastSettings() {
+  // gameplay e escolhas de montagem do último vídeo viram padrão do próximo
+  try { const o = JSON.parse(pref.get("lastSettings", "{}")); return o; } catch (_) { return {}; }
+}
+function saveVideo() {
+  const v = S.v;
+  if (!v) return;
+  v.updatedAt = Date.now();
+  const slim = { ...v, words: undefined };
+  fs.writeFileSync(path.join(v.dir, "estado.json"), JSON.stringify(slim));
+  if (v.words) fs.writeFileSync(path.join(v.dir, "cache", "palavras.json"), JSON.stringify(v.words));
+  const keep = ["intro", "outro", "overlay", "overlayAll", "sfx", "sfxDb", "alternate", "overlap", "bgOn", "bgPath", "bgDuration", "contentOffset", "capMaxChars", "capUpper", "capStripEllipsis", "autoSrt", "detectRetakes", "useAI", "breathDb", "minPause"];
+  pref.set("lastSettings", JSON.stringify(Object.fromEntries(keep.map((k) => [k, v.settings[k]]))));
+  const rec = recentList().filter((r) => r.dir !== v.dir);
+  rec.unshift({ dir: v.dir, name: v.name, seq: v.seq && v.seq.name, updatedAt: v.updatedAt, done: STEP_KEYS.filter((k) => v.done[k]).length });
+  pref.set("recent", JSON.stringify(rec.slice(0, 12)));
+}
+function recentList() { try { return JSON.parse(pref.get("recent", "[]")).filter((r) => fs.existsSync(path.join(r.dir, "estado.json"))); } catch (_) { return []; } }
+function loadVideo(dir) {
+  const v = JSON.parse(fs.readFileSync(path.join(dir, "estado.json"), "utf8"));
+  v.settings = { ...DEFAULTS, ...v.settings };
+  const wf = path.join(dir, "cache", "palavras.json");
+  v.words = fs.existsSync(wf) ? JSON.parse(fs.readFileSync(wf, "utf8")) : null;
+  S.v = v; S.env = null;
+  return v;
+}
+function envelope() {
+  if (S.env) return S.env;
+  const v = S.v;
+  if (v && v.voice && fs.existsSync(v.voice.voice16k)) S.env = pl.loadEnvelope(v.voice.voice16k);
+  return S.env;
+}
+function assets() {
+  const a = S.paths.assets, o = (k) => pref.get("asset." + k, "");
+  return {
+    intro: o("intro") || path.join(a, "Intro.mov"),
+    sfx: o("sfx") || path.join(a, "score_tally.wav"),
+    overlay: o("overlay") || path.join(a, "overlay.png"),
+  };
+}
+
+// ---------------------------------------------------------------- navegação
+function showPage(id) {
+  document.querySelectorAll("#side nav a").forEach((a) => a.classList.toggle("active", a.dataset.page === id));
+  document.querySelectorAll(".page").forEach((p) => p.classList.toggle("active", p.id === id));
+  if (id === "pHome") renderHome();
+  if (id === "pEdit") renderEdit();
+  if (id === "pSettings") renderSettings();
+}
+document.querySelectorAll("#side nav a").forEach((a) => (a.onclick = () => showPage(a.dataset.page)));
+$("crumbBack").onclick = () => showPage("pHome");
+
+// ---------------------------------------------------------------- Premiere
+function setBridge(st) {
+  S.bridge = st || { connected: false };
+  const on = !!S.bridge.connected;
+  $("conn").className = "conn " + (on ? "on" : "off");
+  $("connText").textContent = on ? "Premiere conectado" : "Premiere desconectado";
+  $("conn").title = on && S.bridge.info ? `${S.bridge.info.project || ""}${S.bridge.info.sequence ? " · " + S.bridge.info.sequence : ""}` : "Abra o painel AutoEdit Ponte no Premiere";
+  if ($("pHome").classList.contains("active")) renderHome();
+}
+ipcRenderer.on("bridge:status", (e, st) => { const was = S.bridge.connected; setBridge(st); if (was !== st.connected) log(st.connected ? "Premiere conectado." : "Premiere desconectado."); });
+ipcRenderer.on("bridge:log", (e, m) => log(m));
+setInterval(async () => {
+  if (!S.bridge.connected) return;
+  try {
+    const info = await bridge("ping", {}, 4000);
+    const changed = !S.bridge.info || S.bridge.info.sequence !== info.sequence;
+    S.bridge.info = info;
+    if (changed) setBridge(S.bridge);
+  } catch (_) {}
+}, 3000);
+
+// ---------------------------------------------------------------- INÍCIO
+function renderHome() {
+  const d = new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
+  $("today").textContent = d.charAt(0).toUpperCase() + d.slice(1);
+  const info = S.bridge.info;
+  if (S.bridge.connected && info && info.sequence) {
+    $("heroTitle").textContent = "BORA EDITAR?";
+    $("heroSub").textContent = `Sequência ativa: ${info.sequence}${info.project ? " · " + info.project.replace(/\.prproj$/i, "") : ""}`;
+    $("heroBtn").textContent = `Editar "${info.sequence}"`;
+    $("heroBtn").onclick = () => startFromPremiere();
+  } else if (S.bridge.connected) {
+    $("heroTitle").textContent = "ABRE UMA SEQUÊNCIA";
+    $("heroSub").textContent = "Abra a sequência com a gravação bruta no Premiere.";
+    $("heroBtn").textContent = "Usar arquivos de áudio";
+    $("heroBtn").onclick = () => startFromFiles();
+  } else {
+    $("heroTitle").textContent = "ABRE O PREMIERE";
+    $("heroSub").textContent = "E carregue o AutoEdit Ponte pelo UXP Developer Tool.";
+    $("heroBtn").textContent = "Como conectar";
+    $("heroBtn").onclick = () => showPage("pSettings");
+  }
+  const box = $("recent");
+  const rec = recentList();
+  box.innerHTML = rec.length ? "" : `<div class="empty">Nenhum vídeo ainda. Abra a sequência no Premiere e clique em "Editar".</div>`;
+  for (const r of rec) {
+    const el = document.createElement("div");
+    el.className = "item";
+    el.innerHTML = `<div class="thumb">${ic("doc")}</div><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">${r.seq ? "Sequência · " + esc(r.seq) + " · " : ""}${r.done} de 5 etapas · ${new Date(r.updatedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</div></div>${ic("chev")}`;
+    el.onclick = () => { loadVideo(r.dir); S.step = Math.min(4, r.done); showPage("pEdit"); };
+    box.append(el);
+  }
+}
+
+async function startFromPremiere() {
+  try {
+    const seq = await bridge("getActiveSequence", {}, 30000);
+    const existing = recentList().find((r) => r.seq === seq.name);
+    if (existing) { loadVideo(existing.dir); S.v.seq = seq; }
+    else S.v = newVideo(seq, "premiere");
+    S.env = null;
+    S.step = 0; saveVideo(); showPage("pEdit");
+  } catch (e) { alertLog("Não consegui ler a sequência: " + e.message); }
+}
+
+async function startFromFiles() {
+  const files = await openFiles([{ name: "Áudio", extensions: ["wav", "mp3", "m4a", "aac", "flac", "ogg", "mp4", "mov"] }], true);
+  if (!files.length) return;
+  files.sort((a, b) => baseName(a).localeCompare(baseName(b), "pt", { numeric: true }));
+  let t = 0;
+  const voice = [], layers = [];
+  for (const f of files) {
+    const d = (await media.probe(f)).duration;
+    voice.push({ path: f, start: t, end: t + d, in: 0 });
+    layers.push({ type: "audio", track: 0, path: f, duration: d, seqStart: t, seqEnd: t + d, srcIn: 0, sourceTrack: 1 });
+    t += d;
+  }
+  const name = baseName(files[0]).replace(/\.[^.]+$/, "");
+  S.v = newVideo({ name, fps: 30, width: 1920, height: 1080, voiceTrack: 1, voice, layers, duration: t }, "arquivos");
+  S.env = null; S.step = 0; saveVideo(); showPage("pEdit");
+}
+
+$("btnNewVideo").onclick = () => (S.bridge.connected && S.bridge.info && S.bridge.info.sequence ? startFromPremiere() : startFromFiles());
+
+function alertLog(msg) { log(msg); progress(null); const p = $("stepPanel"); if (p) { const d = document.createElement("div"); d.className = "result"; d.innerHTML = `⚠️ ${esc(msg)}`; p.append(d); } }
+
+// ---------------------------------------------------------------- EDITAR
+const STEPS = [
+  { key: "entender", name: "Entender o vídeo", desc: "Junta a voz da sequência e transcreve cada palavra com o tempo dela.", action: "Analisar vídeo", run: runEntender, body: bodyEntender },
+  { key: "decupar", name: "Decupar", desc: "Tira retakes, começos falsos, erros e comentários fora do roteiro. Você revisa frase por frase.", action: "Decupar", run: runDecupar, body: bodyDecupar },
+  { key: "montagem", name: "Montagem", desc: "Cria uma sequência nova no Premiere com os cortes, intro, final, overlay, efeito e gameplay de fundo.", action: "Montar no Premiere", run: runMontagem, body: bodyMontagem },
+  { key: "legendas", name: "Legendas", desc: "Gera as legendas já alinhadas com o vídeo cortado e importa no seu projeto.", action: "Gerar legendas", run: runLegendas, body: bodyLegendas },
+  { key: "publicacao", name: "Publicação", desc: "Capítulos com os tempos reais do vídeo final, títulos e descrição.", action: "Gerar", run: runPublicacao, body: bodyPublicacao },
+];
+
+function renderEdit() {
+  const v = S.v;
+  $("vidName").textContent = v ? v.name : "Sem vídeo";
+  $("crumbName").textContent = v ? v.name : "—";
+  $("vidSeq").innerHTML = `${ic("film")} <span>${v ? (v.source === "premiere" ? esc(v.seq.name) : "Arquivos de áudio") : "abra uma sequência no Início"}</span>`;
+  $("btnRunAll").disabled = !v || S.busy;
+  const list = $("stepList");
+  list.innerHTML = "";
+  STEPS.forEach((st, i) => {
+    const li = document.createElement("li");
+    const done = v && v.done[st.key];
+    li.className = (i === S.step ? "active " : "") + (done ? "done" : "");
+    li.innerHTML = `<span class="n">${done ? ic("check") : i + 1}</span>${st.name}${ic("chev")}`;
+    li.onclick = () => { S.step = i; renderEdit(); };
+    list.append(li);
+  });
+  $("stepsCount").textContent = `${v ? STEP_KEYS.filter((k) => v.done[k]).length : 0} de 5 prontas`;
+  renderPanel();
+}
+
+function renderPanel() {
+  const st = STEPS[S.step], v = S.v;
+  const p = $("stepPanel");
+  if (!v) { p.innerHTML = `<div class="empty">Abra a sequência com a gravação bruta no Premiere e clique em <b>Editar</b> no Início (ou use arquivos de áudio).</div>`; return; }
+  p.innerHTML = `<div class="panel-head"><div class="grow"><h2>${st.name}</h2><p>${st.desc}</p></div><button class="btn pink" id="stepRun" ${S.busy ? "disabled" : ""}>${ic("play")} ${st.action}</button></div><div id="stepBody"></div>`;
+  $("stepRun").onclick = () => runStep(S.step);
+  st.body($("stepBody"));
+}
+
+// opções (toggle / número / texto) ligadas ao S.v.settings
+function opt(container, kind, key, label, sub = "", extra = {}) {
+  const s = S.v.settings;
+  const row = document.createElement("div");
+  row.className = "opt";
+  let input;
+  if (kind === "toggle") input = `<input type="checkbox" class="toggle" ${s[key] ? "checked" : ""}>`;
+  else if (kind === "number") input = `<input type="number" step="${extra.step || 1}" value="${s[key]}">`;
+  else input = `<input type="text" value="${esc(s[key])}">`;
+  row.innerHTML = `<div class="txt">${label}${sub ? `<div class="sub">${sub}</div>` : ""}</div>${input}`;
+  const el = row.querySelector("input");
+  el.onchange = () => {
+    s[key] = kind === "toggle" ? el.checked : kind === "number" ? Number(el.value) : el.value;
+    if (extra.onChange) extra.onChange();
+    saveVideo();
+  };
+  container.append(row);
+  return row;
+}
+function adv(container, fill) {
+  const d = document.createElement("details");
+  d.className = "adv";
+  d.innerHTML = "<summary>Avançado</summary>";
+  container.append(d);
+  fill(d);
+}
+function result(container, html) { const d = document.createElement("div"); d.className = "result"; d.innerHTML = html; container.append(d); }
+
+async function runStep(i) {
+  if (S.busy) return;
+  S.busy = true; renderEdit();
+  try { await STEPS[i].run(); S.v.done[STEPS[i].key] = true; saveVideo(); }
+  catch (e) { alertLog(e.message); S.busy = false; renderEdit(); return false; }
+  progress(null);
+  S.busy = false; renderEdit();
+  return true;
+}
+
+$("btnRunAll").onclick = async () => {
+  const t0 = Date.now();
+  for (let i = 0; i < STEPS.length; i++) {
+    if (STEPS[i].key === "publicacao" && !pref.get("apiKey", "")) continue;
+    if (STEPS[i].key === "entender" && S.v.done.entender && S.v.words) continue; // já transcrito
+    S.step = i; renderEdit();
+    if (!(await runStep(i))) return;
+  }
+  log(`⚡ Tudo pronto em ${Math.round((Date.now() - t0) / 1000)} s.`);
+  S.step = 1; renderEdit();
+};
+
+// ---------- 1. Entender
+function bodyEntender(b) {
+  const v = S.v;
+  opt(b, "toggle", "autoSrt", "Usar a legenda do TurboScribe se houver um .srt na pasta do áudio", "Senão, transcreve com o Whisper na sua placa de vídeo (grátis).");
+  adv(b, (d) => {
+    const row = document.createElement("div");
+    row.className = "opt";
+    row.innerHTML = `<div class="txt">Usar um .srt específico<div class="sub">Exportado do TurboScribe para este áudio.</div></div><button class="btn sm">Escolher .srt</button>`;
+    row.querySelector("button").onclick = async () => {
+      const [f] = await openFiles([{ name: "Legenda", extensions: ["srt", "vtt"] }]);
+      if (f) { v.srtPath = f; saveVideo(); runStep(0); }
+    };
+    d.append(row);
+    const r2 = document.createElement("div");
+    r2.className = "opt";
+    r2.innerHTML = `<div class="txt">Transcrever de novo<div class="sub">Descarta a transcrição atual.</div></div><button class="btn sm">Refazer</button>`;
+    r2.querySelector("button").onclick = () => { v.words = null; v.done.entender = false; v.srtPath = null; saveVideo(); runStep(0); };
+    d.append(r2);
+  });
+  if (v.words) result(b, `<b>${fmt(v.voice.duration)}</b> de áudio · <b>${v.words.length}</b> palavras · fonte: <b>${esc(v.wordsSource || "—")}</b>`);
+  else result(b, `Voz na trilha <b>A${v.seq.voiceTrack || 1}</b> · ${v.seq.voice.length} clipe(s) · ${fmt(v.seq.duration)}`);
+}
+
+function findSrt(v) {
+  if (v.srtPath && fs.existsSync(v.srtPath)) return v.srtPath;
+  if (!v.settings.autoSrt) return null;
+  const files = [...new Set(v.seq.voice.map((i) => i.path))];
+  const norm = (f) => path.parse(f).name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const bases = files.map(norm);
+  const found = [];
+  for (const d of new Set(files.map((f) => path.dirname(f)))) {
+    let list = [];
+    try { list = fs.readdirSync(d); } catch (_) {}
+    for (const f of list) if (/\.(srt|vtt)$/i.test(f)) found.push(path.join(d, f));
+  }
+  const byName = found.find((f) => bases.some((b) => norm(f).includes(b) || b.includes(norm(f))));
+  if (byName) return byName;
+  return found.length === 1 && files.length === 1 ? found[0] : null;
+}
+
+async function runEntender() {
+  const v = S.v;
+  if (v.source === "premiere" && S.bridge.connected) {
+    try { const seq = await bridge("getActiveSequence", {}, 30000); if (seq.name === v.seq.name) v.seq = seq; } catch (_) {}
+  }
+  progress(0.02, "Juntando a voz da sequência");
+  const r = await media.renderVoiceTrack(v.seq.voice, path.join(v.dir, "cache"), (f) => progress(f * 0.2, "Juntando a voz da sequência"));
+  v.voice = r; S.env = null;
+  const env = envelope();
+  let words = null;
+  const srt = findSrt(v);
+  if (srt) {
+    const raw = parseSubtitles(fs.readFileSync(srt, "utf8"));
+    // a legenda é de UM arquivo: leva para o tempo da sequência
+    const files = [...new Set(v.seq.voice.map((i) => i.path))];
+    const target = files.find((f) => path.parse(f).name.toLowerCase().replace(/[^a-z0-9]/g, "").includes(path.parse(srt).name.toLowerCase().replace(/[^a-z0-9]/g, ""))) || files[0];
+    words = files.length === 1 || target ? mapWordsToSequence(raw, v.seq.voice.filter((i) => i.path === target)) : raw;
+    v.wordsSource = "TurboScribe (" + baseName(srt) + ")";
+    log(`Legenda encontrada: ${baseName(srt)}.`);
+  } else {
+    const w = new Whisper(path.join(S.paths.userData, "whisper"), log);
+    words = await w.transcribe(r.voice16k, path.join(v.dir, "cache", "whisper"), {
+      model: pref.get("whisperModel", "large-v3-turbo"),
+      onProgress: (f, what) => progress(0.2 + f * 0.8, what === "transcrição" ? "Transcrevendo" : `Baixando o ${what} (só na 1ª vez)`),
+    });
+    v.wordsSource = "Whisper";
+  }
+  const clean = pl.cleanWords(words, env, v.settings);
+  if (clean.length < words.length) log(`${words.length - clean.length} palavra(s) inventada(s) no silêncio removida(s).`);
+  v.words = clean;
+  v.done.decupar = v.done.montagem = v.done.legendas = v.done.publicacao = false;
+  log(`Entendido: ${clean.length} palavras (${v.wordsSource}).`);
+}
+
+// ---------- 2. Decupar
+function decOpts() {
+  const s = S.v.settings;
+  return { gapSplit: s.gapSplit, padIn: s.padIn, padOut: s.padOut, retakeMinWords: s.detectRetakes ? 3 : 999,
+    markerWords: String(s.markerWords || "").split(",").map((x) => x.trim()).filter(Boolean) };
+}
+function segments() {
+  const v = S.v;
+  return pl.segmentsFor(v.phrases, envelope(), v.voice.duration, { ...v.settings, ...decOpts() });
+}
+function bodyDecupar(b) {
+  const v = S.v;
+  opt(b, "toggle", "detectRetakes", "Detectar repetições e falas com erro", "Fica só a última tentativa de cada frase ou bloco.");
+  opt(b, "toggle", "refineAudio", "Cortar silêncios e respirações pelo áudio");
+  opt(b, "toggle", "useAI", "Refinar com IA (Claude)", pref.get("apiKey", "") ? "Entende regravações com outras palavras e comentários fora do roteiro." : "Coloque a chave da API em Ajustes.");
+  adv(b, (d) => {
+    opt(d, "number", "breathDb", "Respiração: dB abaixo da voz", "Menor corta mais respiração; maior protege o fim das palavras.");
+    opt(d, "number", "minPause", "Pausa máxima dentro da frase (s)", "", { step: 0.05 });
+    opt(d, "number", "padIn", "Respiro antes da fala (s)", "", { step: 0.01 });
+    opt(d, "number", "padOut", "Respiro depois da fala (s)", "", { step: 0.01 });
+    opt(d, "text", "markerWords", "Palavra-marcador de erro", "Fala na gravação para marcar o erro (ex.: corta).");
+  });
+  if (!v.phrases.length) return;
+  const segs = segments();
+  const final = segs.reduce((a, s) => a + s.end - s.start, 0);
+  const cut = v.phrases.filter((p) => !p.keep && !p.isMarker).length;
+  const stats = document.createElement("div");
+  stats.className = "stats";
+  stats.innerHTML = `<div class="stat"><div class="v">${fmt(v.voice.duration)}</div><div class="l">gravação bruta</div></div><div class="stat"><div class="v">${fmt(final)}</div><div class="l">vídeo final</div></div><div class="stat"><div class="v">${cut}</div><div class="l">frases cortadas</div></div><div class="stat"><div class="v">${segs.length}</div><div class="l">cortes</div></div>`;
+  b.append(stats);
+  const f = document.createElement("div");
+  f.className = "filters";
+  f.innerHTML = `<button class="btn sm ${S.onlyCut ? "" : "on"}" data-f="0">Todas</button><button class="btn sm ${S.onlyCut ? "on" : ""}" data-f="1">Só o que sai</button><span class="grow"></span><span class="muted" style="font-size:12px">Clique no horário para ouvir no Premiere</span>`;
+  f.querySelectorAll("button").forEach((x) => (x.onclick = () => { S.onlyCut = x.dataset.f === "1"; renderPanel(); }));
+  b.append(f);
+  const box = document.createElement("div");
+  box.className = "phrases";
+  for (const p of v.phrases) {
+    if (S.onlyCut && p.keep) continue;
+    const row = document.createElement("div");
+    row.className = "ph" + (p.keep ? "" : " cut");
+    row.innerHTML = `<input type="checkbox" ${p.keep ? "checked" : ""}><span class="tm">${fmt(p.start)}</span><span class="tx">${esc(p.text)}</span>${p.reason ? `<span class="tag" title="${esc(p.reason)}">${esc(p.reason)}</span>` : ""}`;
+    row.querySelector("input").onchange = (e) => {
+      p.keep = e.target.checked; p.reason = p.keep ? null : p.reason || "manual";
+      v.done.montagem = v.done.legendas = v.done.publicacao = false;
+      saveVideo(); renderEdit();
+    };
+    const go = () => seekPremiere(p.start);
+    row.querySelector(".tm").onclick = go;
+    row.querySelector(".tx").onclick = go;
+    box.append(row);
+  }
+  b.append(box);
+}
+async function seekPremiere(t) {
+  if (!S.bridge.connected || S.v.source !== "premiere") { log("Para ouvir, abra a sequência original no Premiere."); return; }
+  try { await bridge("seek", { seconds: Math.max(0, t - 0.2), sequenceName: S.v.seq.name }, 8000); }
+  catch (e) { log("Não consegui mover o playhead: " + e.message); }
+}
+async function runDecupar() {
+  const v = S.v;
+  if (!v.words) throw new Error("Faça a etapa 1 (Entender o vídeo) primeiro.");
+  progress(0.3, "Decupando");
+  const phrases = pl.analyzePhrases(v.words, decOpts());
+  log(`Regras: ${phrases.filter((p) => !p.keep).length} de ${phrases.length} frases saem.`);
+  const key = pref.get("apiKey", "");
+  if (v.settings.useAI && key) {
+    progress(0.6, "IA analisando o roteiro");
+    try {
+      const d = await ai.decideWithClaude(phrases, key, { model: pref.get("aiModel", "claude-sonnet-5-5") });
+      const ch = ai.applyDecision(phrases, d);
+      log(`IA: ${phrases.filter((p) => !p.keep).length} frases saem (${ch} decisões mudaram).`);
+    } catch (e) { log("IA falhou, ficando com as regras: " + e.message); }
+  }
+  v.phrases = phrases.map((p) => ({ id: p.id, start: p.start, end: p.end, text: p.text, keep: p.keep, reason: p.reason, isMarker: p.isMarker }));
+  v.done.montagem = v.done.legendas = v.done.publicacao = false;
+}
+
+// ---------- 3. Montagem
+function bodyMontagem(b) {
+  const v = S.v, s = v.settings;
+  opt(b, "toggle", "intro", "Intro no começo", `${baseName(assets().intro)} por cima do início, com o efeito sonoro`);
+  opt(b, "toggle", "outro", "A mesma intro no final");
+  opt(b, "toggle", "overlay", "Overlay durante o vídeo", baseName(assets().overlay));
+  opt(b, "toggle", "sfx", "Efeito sonoro na intro e no final", baseName(assets().sfx));
+  opt(b, "toggle", "alternate", "Cortes alternados em 2 trilhas, sobrepondo", "Deixa o ritmo mais dinâmico.");
+  const bgRow = opt(b, "toggle", "bgOn", "Gameplay de fundo", s.bgPath ? `${baseName(s.bgPath)} · em loop, sem som, sem cortes` : "Nenhum vídeo escolhido");
+  const pick = document.createElement("button");
+  pick.className = "btn sm"; pick.textContent = s.bgPath ? "Trocar" : "Escolher";
+  pick.onclick = async () => {
+    const [f] = await openFiles([{ name: "Vídeo", extensions: ["mp4", "mov", "mkv", "webm"] }]);
+    if (!f) return;
+    s.bgPath = f; s.bgDuration = (await media.probe(f)).duration; s.bgOn = true; saveVideo(); renderPanel();
+  };
+  bgRow.insertBefore(pick, bgRow.lastChild);
+  adv(b, (d) => {
+    opt(d, "number", "overlap", "Sobreposição entre cortes (s)", "", { step: 0.01 });
+    opt(d, "number", "contentOffset", "Vídeo começa em (s)", "Quando a intro termina de revelar.", { step: 0.05 });
+    opt(d, "number", "sfxDb", "Volume do efeito (dB)");
+    opt(d, "toggle", "overlayAll", "Overlay também em cima da intro e do final");
+  });
+  if (v.montage) result(b, `Última montagem: sequência <b>${esc(v.montage.seqName)}</b> · ${fmt(v.montage.total)} · ${v.montage.cuts} cortes`);
+}
+async function runMontagem() {
+  const v = S.v, s = v.settings;
+  if (!v.phrases.length) throw new Error("Faça a etapa 2 (Decupar) primeiro.");
+  progress(0.2, "Montando a sequência");
+  const keep = segments();
+  const a = assets();
+  const probeOr = async (f, d) => { try { const p = await media.probe(f); return p; } catch (_) { return { duration: d, hasAudio: true }; } };
+  const intro = s.intro ? await probeOr(a.intro, 3) : null;
+  const sfx = s.sfx ? await probeOr(a.sfx, 0.51) : null;
+  const seqName = `${v.name} - AutoEdit`;
+  const introObj = intro ? { path: a.intro, duration: intro.duration, hasAudio: intro.hasAudio } : null;
+  const { xml, frames, fps, ranges } = buildXmeml({
+    name: seqName, fps: v.seq.fps, width: v.seq.width, height: v.seq.height,
+    layers: v.seq.layers, keep,
+    contentOffset: intro ? s.contentOffset : 0,
+    intro: introObj, outro: s.outro ? introObj : null,
+    sfx: sfx ? { path: a.sfx, duration: sfx.duration } : null, sfxDb: s.sfxDb,
+    overlay: s.overlay ? { path: a.overlay, scope: s.overlayAll ? "tudo" : "conteudo" } : null,
+    alternate: s.alternate, overlap: s.overlap,
+    background: s.bgOn && s.bgPath ? { path: s.bgPath, duration: s.bgDuration } : null,
+  });
+  const file = path.join(v.dir, `${seqName.replace(/[^\wÀ-ú\- ]+/g, "")}.xml`);
+  fs.writeFileSync(file, xml);
+  v.montage = { seqName, total: frames.total / fps, cuts: ranges.length, ranges, xml: file };
+  if (!S.bridge.connected) {
+    log("Premiere desconectado: importe à mão (Arquivo > Importar) " + file);
+    ipcRenderer.invoke("shell:show", file);
+    return;
+  }
+  progress(0.7, "Criando a sequência no Premiere");
+  const r = await bridge("importXml", { path: file, sequenceName: seqName }, 120000);
+  log(`Sequência "${seqName}" criada no Premiere${r.opened ? " e aberta" : ""} (pasta AutoEdit).`);
+}
+
+// ---------- 4. Legendas
+function voiceClips() { return (S.v.montage ? S.v.montage.ranges : []).map((r) => ({ track: r.track || "voiceA", start: r.start, in: r.in, dur: r.dur })); }
+function bodyLegendas(b) {
+  opt(b, "number", "capMaxChars", "Máximo de caracteres por legenda");
+  opt(b, "toggle", "capUpper", "TUDO EM MAIÚSCULAS");
+  opt(b, "toggle", "capStripEllipsis", "Tirar os \"...\" do fim das frases");
+  result(b, `O arquivo chega na pasta <b>AutoEdit</b> do projeto. A API do Premiere ainda não cria trilha de legenda sozinha: <b>arraste o .srt para a sequência</b> e aplique o seu estilo de legenda.`);
+  if (S.v.captionsFile) result(b, `Último: <b>${esc(baseName(S.v.captionsFile))}</b> · ${S.v.captionsCount} legendas`);
+}
+async function runLegendas() {
+  const v = S.v, s = v.settings;
+  if (!v.montage) throw new Error("Faça a etapa 3 (Montagem) primeiro.");
+  const lines = captions.buildCaptions(v.words, voiceClips(), { maxChars: s.capMaxChars, upper: s.capUpper, stripEllipsis: s.capStripEllipsis });
+  const file = path.join(v.dir, `${v.name.replace(/[^\wÀ-ú\- ]+/g, "")} - legendas.srt`);
+  fs.writeFileSync(file, captions.toSrt(lines), "utf8");
+  v.captionsFile = file; v.captionsCount = lines.length;
+  if (S.bridge.connected) { await bridge("importFiles", { paths: [file] }, 60000); log(`Legendas (${lines.length}) importadas no Premiere.`); }
+  else { log("Premiere desconectado: legendas salvas em " + file); ipcRenderer.invoke("shell:show", file); }
+}
+
+// ---------- 5. Publicação
+function bodyPublicacao(b) {
+  const r = S.v.publish;
+  if (!pref.get("apiKey", "")) result(b, `Precisa da chave da API do Claude. Coloque em <a id="goSet">Ajustes</a>.`);
+  const g = b.querySelector("#goSet"); if (g) g.onclick = () => showPage("pSettings");
+  if (!r) return;
+  const t = document.createElement("div");
+  t.innerHTML = `<h3>Títulos</h3>` + r.titulos.map((x, i) => `<div class="pubtitle"><span>${esc(x)}</span><button class="btn sm" data-i="${i}">Copiar</button></div>`).join("") +
+    `<h3>Descrição + capítulos <button class="btn sm" id="cpDesc">Copiar</button></h3><textarea id="pubDesc" rows="12">${esc(publish.descriptionText(r))}</textarea>` +
+    `<h3>Tags <button class="btn sm" id="cpTags">Copiar</button></h3><textarea id="pubTags" rows="2">${esc(r.tags.join(", "))}</textarea>`;
+  b.append(t);
+  t.querySelectorAll(".pubtitle button").forEach((x) => (x.onclick = () => { navigator.clipboard.writeText(r.titulos[x.dataset.i]); x.textContent = "Copiado!"; }));
+  $("cpDesc").onclick = (e) => { navigator.clipboard.writeText($("pubDesc").value); e.target.textContent = "Copiado!"; };
+  $("cpTags").onclick = (e) => { navigator.clipboard.writeText($("pubTags").value); e.target.textContent = "Copiado!"; };
+}
+async function runPublicacao() {
+  const v = S.v, key = pref.get("apiKey", "");
+  if (!key) throw new Error("Coloque a chave da API do Claude em Ajustes.");
+  if (!v.montage) throw new Error("Faça a etapa 3 (Montagem) primeiro.");
+  progress(0.5, "Gerando capítulos, títulos e descrição");
+  v.publish = await publish.generate(v.words, voiceClips(), key, { model: pref.get("aiModel", "claude-sonnet-5-5") });
+  log(`Publicação: ${v.publish.capitulos.length} capítulos, ${v.publish.titulos.length} títulos.`);
+}
+
+// ---------------------------------------------------------------- AJUSTES
+async function renderSettings() {
+  try { $("pluginPath").textContent = (await ipcRenderer.invoke("plugin:prepare")).manifest; } catch (e) { $("pluginPath").textContent = "erro: " + e.message; }
+  $("g_whisperModel").value = pref.get("whisperModel", "large-v3-turbo");
+  $("g_apiKey").value = pref.get("apiKey", "");
+  $("g_aiModel").value = pref.get("aiModel", "claude-sonnet-5-5");
+  const a = assets();
+  document.querySelectorAll(".asset").forEach((row) => {
+    const k = row.dataset.asset;
+    row.querySelector("small").textContent = baseName(a[k]) + (pref.get("asset." + k, "") ? "" : " (padrão)");
+    row.querySelector("button").onclick = async () => {
+      const ext = { intro: ["mov", "mp4", "webm"], sfx: ["wav", "mp3", "m4a"], overlay: ["png"] }[k];
+      const [f] = await openFiles([{ name: "Arquivo", extensions: ext }]);
+      if (f) { pref.set("asset." + k, f); renderSettings(); }
+    };
+  });
+}
+$("g_whisperModel").onchange = (e) => pref.set("whisperModel", e.target.value);
+$("g_apiKey").onchange = (e) => pref.set("apiKey", e.target.value.trim());
+$("g_aiModel").onchange = (e) => pref.set("aiModel", e.target.value);
+$("btnResetAssets").onclick = () => { for (const k of ["intro", "sfx", "overlay"]) localStorage.removeItem("ae.asset." + k); renderSettings(); };
+$("btnCopyPath").onclick = async (e) => { const r = await ipcRenderer.invoke("plugin:prepare"); navigator.clipboard.writeText(r.manifest); e.target.textContent = "Copiado!"; setTimeout(() => (e.target.textContent = "Copiar caminho"), 1500); };
+$("btnOpenPlugin").onclick = () => ipcRenderer.invoke("plugin:folder");
+
+// ---------------------------------------------------------------- início
+ipcRenderer.on("app:before-close", () => { try { saveVideo(); } catch (_) {} ipcRenderer.send("app:closed-ok"); });
+(async function init() {
+  S.paths = await ipcRenderer.invoke("app:paths");
+  paintIcons();
+  setBridge(await ipcRenderer.invoke("bridge:status"));
+  renderHome();
+  log(`AutoEdit ${S.paths.version} pronto.`);
+  window.__S = S;
+  window.__api = { showPage, runStep, startFromPremiere, startFromFiles, loadVideo, renderEdit, seekPremiere, saveVideo };
+  if (process.env.AUTOEDIT_SELFTEST) {
+    try { await require(process.env.AUTOEDIT_SELFTEST)(S, window.__api, log); }
+    catch (e) { log("AUTOTESTE FALHOU: " + e.stack); }
+  }
+})();

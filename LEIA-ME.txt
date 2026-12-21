@@ -1,0 +1,26 @@
+AutoEdit 3.0 — aplica a edição direto no Premiere
+==================================================
+
+INSTALAR (sem Creative Cloud)
+1. Descompacte esta pasta num lugar fixo (ex.: C:\AutoEdit) e abra o AutoEdit.exe.
+   Se o Windows avisar: "Mais informações" > "Executar assim mesmo".
+2. AutoEdit > Ajustes: o caminho do plugin aparece lá
+   (Documentos\AutoEdit\plugin-ponte\manifest.json). "Copiar caminho".
+3. UXP Developer Tool > Add Plugin > cole/escolha esse manifest.json > na linha do plugin: ••• > Load.
+   O painel "AutoEdit Ponte" abre no Premiere e o AutoEdit mostra "Premiere conectado".
+4. Toda vez que abrir o Premiere de novo: Load no UXP Developer Tool.
+
+USO
+1. No Premiere, abra a sequência com a gravação bruta (a voz pode estar em qualquer trilha de áudio).
+2. AutoEdit > Início > "Editar <sequência>".
+3. "Executar tudo" — ou etapa por etapa:
+   1 Entender o vídeo: junta a voz da sequência e transcreve
+     (usa o .srt do TurboScribe se tiver na pasta do áudio; senão o Whisper na sua placa — 1ª vez baixa ~2 GB).
+   2 Decupar: tira retakes, começos falsos e erros. Revise as frases; clique no horário para o
+     Premiere ir até aquele ponto.
+   3 Montagem: cria uma sequência nova no Premiere com cortes alternados, intro, final, overlay,
+     efeito sonoro e a gameplay de fundo (escolha o vídeo uma vez, ele lembra).
+   4 Legendas: gera e importa o .srt — arraste para a sequência e aplique seu estilo.
+   5 Publicação: capítulos, títulos e descrição (precisa da chave da API do Claude em Ajustes).
+
+Os dados de cada vídeo ficam em Documentos\AutoEdit\.

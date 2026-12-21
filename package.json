@@ -1,0 +1,70 @@
+{
+  "name": "autoedit",
+  "version": "3.0.1",
+  "description": "Edição automática dos vídeos",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/pipeline_test.js",
+    "dist": "electron-builder --win --x64"
+  },
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "extract-zip": "^2.0.1",
+    "ffmpeg-static": "^5.3.0",
+    "ffprobe-static": "^3.1.0",
+    "ws": "^8.23.4"
+  },
+  "productName": "AutoEdit",
+  "build": {
+    "appId": "com.dakrooy.autoedit",
+    "productName": "AutoEdit",
+    "files": [
+      "main.js",
+      "core/**",
+      "renderer/**",
+      "assets/**",
+      "!test/**",
+      "!node_modules/ffprobe-static/bin/darwin/**",
+      "!node_modules/ffprobe-static/bin/linux/**",
+      "!node_modules/ffprobe-static/bin/win32/ia32/**"
+    ],
+    "asarUnpack": [
+      "assets/**",
+      "node_modules/ffmpeg-static/**",
+      "node_modules/ffprobe-static/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "directories": {
+      "output": "dist"
+    },
+    "electronVersion": "45.8.2",
+    "extraFiles": [
+      {
+        "from": "LEIA-ME.txt",
+        "to": "LEIA-ME.txt"
+      }
+    ],
+    "extraResources": [
+      {
+        "from": "build-res/plugin-ponte",
+        "to": "plugin-ponte"
+      }
+    ]
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  }
+}

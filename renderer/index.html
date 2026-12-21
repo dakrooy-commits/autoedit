@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>AutoEdit</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <aside id="side">
+    <div class="me"><img src="img/mascote.png" class="avatar" alt="" /><span>dakrooy</span></div>
+    <button id="btnNewVideo" class="btn pink wide"><i class="ic plus"></i> Novo vídeo</button>
+    <nav>
+      <a data-page="pHome" class="active"><i class="ic home"></i> Início</a>
+      <a data-page="pEdit"><i class="ic cut"></i> Editar</a>
+      <a data-page="pSettings"><i class="ic gear"></i> Ajustes</a>
+    </nav>
+    <div class="grow"></div>
+    <div id="conn" class="conn off"><span class="dot"></span><span id="connText">Premiere desconectado</span></div>
+  </aside>
+
+  <main>
+    <!-- INÍCIO -->
+    <section id="pHome" class="page active">
+      <div class="date" id="today"></div>
+      <div class="hero">
+        <div class="clip">
+        <svg class="blobs" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M-20 210 C 80 160, 160 260, 260 230 S 420 120, 470 210 S 560 330, 420 330 L -20 330 Z" />
+          <path d="M520 -20 C 600 40, 700 10, 720 70 S 640 160, 700 200 S 880 160, 900 60 S 860 -30, 840 -20 Z" />
+          <path d="M780 230 C 840 200, 960 240, 1020 200 L 1020 330 L 760 330 Z" />
+        </svg>
+        <svg class="wave" viewBox="0 0 1000 40" preserveAspectRatio="none" aria-hidden="true"><path d="M0 22 C 160 4, 330 40, 520 22 S 860 2, 1000 18 L1000 40 L0 40 Z" /></svg>
+        </div>
+        <img src="img/mascote.png" class="mascot" alt="" />
+        <div class="hero-text">
+          <h1 id="heroTitle">BORA EDITAR?</h1>
+          <p id="heroSub">Abra o Premiere com o painel AutoEdit Ponte.</p>
+          <button id="heroBtn" class="btn dark">Começar</button>
+        </div>
+      </div>
+      <h2 class="sec">Continuar edição</h2>
+      <div id="recent" class="list"></div>
+    </section>
+
+    <!-- EDITAR -->
+    <section id="pEdit" class="page">
+      <div class="crumbs"><a id="crumbBack">‹ Voltar</a> <span>Editar vídeo</span> › <b id="crumbName">—</b></div>
+      <div class="edit-head">
+        <div>
+          <h1 class="title" id="vidName">Sem vídeo</h1>
+          <div class="chip" id="vidSeq"><i class="ic film"></i> <span>nenhuma sequência</span></div>
+        </div>
+        <div class="grow"></div>
+        <button id="btnRunAll" class="btn pink big"><i class="ic play"></i> Executar tudo</button>
+      </div>
+      <div id="progress" class="progress hidden"><div class="bar"></div><span class="label"></span></div>
+      <div class="edit-grid">
+        <div class="card steps">
+          <div class="steps-head"><b>Etapas</b><span id="stepsCount" class="muted">0 de 5 prontas</span></div>
+          <ol id="stepList"></ol>
+        </div>
+        <div class="card panel" id="stepPanel"></div>
+      </div>
+      <details class="logbox"><summary>Registro</summary><pre id="log"></pre></details>
+    </section>
+
+    <!-- AJUSTES -->
+    <section id="pSettings" class="page">
+      <h1 class="title">Ajustes</h1>
+      <div class="card form">
+        <h3>Plugin no Premiere (pelo UXP Developer Tool)</h3>
+        <p class="muted">Sem Creative Cloud: o plugin <b>AutoEdit Ponte</b> é carregado direto pelo UXP Developer Tool.</p>
+        <ol class="howto">
+          <li>Abra o <b>UXP Developer Tool</b> e o Premiere.</li>
+          <li><b>Add Plugin</b> → escolha este arquivo:
+            <div class="pathbox"><code id="pluginPath">…</code><button id="btnCopyPath" class="btn sm">Copiar caminho</button><button id="btnOpenPlugin" class="btn sm">Abrir pasta</button></div></li>
+          <li>Na linha do AutoEdit Ponte: <b>••• → Load</b>. O painel abre no Premiere e aqui aparece "Premiere conectado".</li>
+          <li>Toda vez que abrir o Premiere de novo, clique em <b>Load</b> no Developer Tool.</li>
+        </ol>
+      </div>
+      <div class="card form">
+        <h3>Transcrição</h3>
+        <label class="line">Modelo do Whisper
+          <select id="g_whisperModel"><option value="large-v3-turbo">large-v3-turbo (recomendado)</option><option value="medium">medium</option><option value="small">small (rápido)</option></select>
+        </label>
+      </div>
+      <div class="card form">
+        <h3>IA (Claude)</h3>
+        <p class="muted">Usada para refinar a decupagem e na Publicação. Paga por uso, centavos por vídeo.</p>
+        <label class="line">Chave da API <input id="g_apiKey" type="password" placeholder="sk-ant-..." /></label>
+        <label class="line">Modelo <select id="g_aiModel"><option value="claude-sonnet-5-5">Sonnet (melhor)</option><option value="claude-haiku-5-5">Haiku (mais barato)</option></select></label>
+      </div>
+      <div class="card form">
+        <h3>Arquivos padrão</h3>
+        <div class="asset" data-asset="intro"><span>Intro/final (.mov)</span><small></small><button class="btn sm">Trocar</button></div>
+        <div class="asset" data-asset="sfx"><span>Efeito da intro</span><small></small><button class="btn sm">Trocar</button></div>
+        <div class="asset" data-asset="overlay"><span>Overlay (.png)</span><small></small><button class="btn sm">Trocar</button></div>
+        <button id="btnResetAssets" class="btn sm ghost">Voltar aos padrões</button>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
