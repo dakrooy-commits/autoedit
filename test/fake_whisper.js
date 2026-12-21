@@ -2,6 +2,7 @@
 const media = require("../core/media.js");
 const path = require("path");
 module.exports = async (file, onProgress = () => {}) => {
+  if (process.env.AUTOEDIT_FAKE_WHISPER_LOG) require("fs").appendFileSync(process.env.AUTOEDIT_FAKE_WHISPER_LOG, file + "\n");
   const dur = (await media.probe(file)).duration;
   onProgress(0.5, "transcrição");
   await new Promise((r) => setTimeout(r, Number(process.env.AUTOEDIT_FAKE_WHISPER_MS || 100)));

@@ -1,0 +1,23 @@
+/* agente premiere: atualizar, avisos, pasta vigiada, versões */
+.pv-update { background: var(--ok); color: #16301f; }
+.pv-badge { background: rgba(0,0,0,.18); border-radius: 20px; padding: 1px 8px; font-size: 12px; }
+#pvToasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 50; max-width: 420px; }
+.pv-toast { display: flex; align-items: center; gap: 10px; background: var(--card2); border: 1px solid var(--line); border-left: 4px solid var(--pink); border-radius: 12px; padding: 10px 8px 10px 14px; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.pv-modal { position: fixed; inset: 0; background: rgba(20,18,24,.7); display: grid; place-items: center; z-index: 40; }
+.pv-dialog { width: min(560px, 92vw); max-height: 86vh; overflow-y: auto; background: var(--card); border-radius: 18px; padding: 22px 24px; box-shadow: 0 20px 50px rgba(0,0,0,.45); }
+.pv-dialog h2 { margin: 0 0 4px; font-size: 22px; font-weight: 800; }
+.pv-notes { margin: 14px 0; padding: 12px 16px; border-radius: 12px; background: #2f2c34; max-height: 300px; overflow-y: auto; user-select: text; }
+.pv-notes p, .pv-notes ul { margin: 4px 0; } .pv-notes ul { padding-left: 20px; } .pv-notes h4 { margin: 8px 0 4px; }
+.pv-actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+.pv-err { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: #4a2630; color: #ffc9d2; }
+.pv-watch .btn { flex: none; }
+.pv-watch { margin-top: -18px; }
+.pv-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.pv-file { display: flex; gap: 10px; padding: 6px 10px; border-radius: 8px; background: #2f2c34; font-size: 13px; }
+.pv-file.ok .muted { color: var(--ok); } .pv-file.err .muted { color: #ff8aa0; }
+.pv-versions .pv-row { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.pv-versions .pv-row:last-child { border-bottom: 0; }
+.pv-versions .pv-n { font-weight: 800; color: var(--pink); min-width: 28px; }
+.pv-versions .pv-row.cur .grow { font-weight: 700; }
+.pv-hint { font-size: 12px; margin-top: 12px; }
+.card.form .opt .btn { flex: none; }

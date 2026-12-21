@@ -4,7 +4,7 @@ module.exports = async (S, api, log) => {
   const out = [];
   const ok = (c, m) => { out.push((c ? "✔ " : "✘ ") + m); if (!c) throw new Error(m); };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const st = () => JSON.parse(fs.readFileSync("/tmp/apptest/fake_imported.json", "utf8"));
+  const st = () => JSON.parse(fs.readFileSync(process.env.FAKE_OUT || "/tmp/apptest/fake_imported.json", "utf8"));
   try {
     for (let i = 0; i < 40 && !(S.bridge.connected && S.bridge.info && S.bridge.info.sequence); i++) await wait(250);
     ok(S.bridge.connected, "Premiere conectado");
@@ -44,4 +44,6 @@ module.exports = async (S, api, log) => {
     log("AUTOTESTE FALHOU\n" + out.join("\n") + "\n" + e.message);
   }
   fs.writeFileSync("/tmp/apptest/selftest3.txt", document.getElementById("log").textContent);
+  if (process.env.HOME) fs.writeFileSync(require("path").join(process.env.HOME, "selftest.out"), document.getElementById("log").textContent);
+  if (process.env.AUTOEDIT_SELFTEST_EXIT !== "0") require("electron").ipcRenderer.send("app:closed-ok");
 };

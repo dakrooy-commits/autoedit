@@ -46,6 +46,8 @@ ipcMain.handle("app:paths", () => ({
   userData: app.getPath("userData"), documents: app.getPath("documents"), assets: assetsDir(), version: app.getVersion(),
 }));
 ipcMain.handle("shell:show", (e, p) => shell.showItemInFolder(p));
+// autotestes: foto da janela
+if (process.env.AUTOEDIT_SELFTEST) ipcMain.handle("test:capture", async (e, file) => { const img = await e.sender.capturePage(); require("fs").writeFileSync(file, img.toPNG()); return true; });
 ipcMain.on("app:closed-ok", (e) => { const w = BrowserWindow.fromWebContents(e.sender); if (w) w.destroy(); });
 
 // ---- ponte com o Premiere
@@ -73,7 +75,7 @@ function setupUpdater() {
   const installDir = process.env.AUTOEDIT_UPDATE_INSTALLDIR || (app.isPackaged && process.platform === "win32" ? path.dirname(process.execPath) : null);
   updater = new Updater({
     version: app.getVersion(), repo: (pkg.updates && pkg.updates.repo) || undefined, apiBase: process.env.AUTOEDIT_UPDATES_API || undefined,
-    installDir, exeName: path.basename(process.execPath), userData: app.getPath("userData"),
+    installDir, exeName: app.isPackaged ? path.basename(process.execPath) : "AutoEdit.exe", userData: app.getPath("userData"),
     platform: process.env.AUTOEDIT_UPDATE_INSTALLDIR ? "win32" : process.platform,
   });
   let done = null;
@@ -93,6 +95,7 @@ function setupUpdater() {
       const c = e.code;
       const error = c === "TAMANHO" || c === "HASH" ? "O arquivo baixado veio diferente do publicado e foi descartado. Tente de novo."
         : c === "PERM" || /EACCES|EPERM/.test(e.code || "") ? "Sem permissão na pasta do programa. Baixe pelo navegador e descompacte por cima."
+        : c === "ZIP" ? "O arquivo da versão nova veio incompleto (" + e.message + "). Tente de novo mais tarde."
         : c === "MANUAL" ? "Daqui não dá para atualizar sozinho. Baixe pelo navegador."
         : c === "ATUAL" || c === "BUSY" ? e.message
         : "O download falhou. Confira a internet e tente de novo. (" + e.message + ")";
