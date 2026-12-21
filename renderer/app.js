@@ -14,6 +14,9 @@ const publish = core("publish.js");
 
 const $ = (id) => document.getElementById(id);
 const S = { paths: null, bridge: { connected: false }, v: null, step: 0, busy: false, onlyCut: false, env: null };
+// ganchos para os módulos extras (relatorio.js, checar.js, legendas-editor.js...): hooks.log.push(fn)
+const hooks = { log: [], alert: [], panel: [], stepError: [], page: [] };
+const callHooks = (k, ...a) => hooks[k].forEach((f) => { try { f(...a); } catch (e) { console.error(e); } });
 
 // ---------------------------------------------------------------- ícones
 const ICONS = {
@@ -44,6 +47,7 @@ function log(msg) {
   const el = $("log");
   el.textContent += `[${new Date().toLocaleTimeString()}] ${msg}\n`;
   el.scrollTop = el.scrollHeight;
+  callHooks("log", msg);
 }
 function progress(f, label) {
   const p = $("progress");
@@ -127,6 +131,7 @@ function showPage(id) {
   if (id === "pHome") renderHome();
   if (id === "pEdit") renderEdit();
   if (id === "pSettings") renderSettings();
+  callHooks("page", id);
 }
 document.querySelectorAll("#side nav a").forEach((a) => (a.onclick = () => showPage(a.dataset.page)));
 $("crumbBack").onclick = () => showPage("pHome");
@@ -186,6 +191,7 @@ function renderHome() {
 }
 
 async function startFromPremiere() {
+  if (S.busy) { alertLog("Espere a etapa que está rodando terminar."); return; }
   try {
     const seq = await bridge("getActiveSequence", {}, 30000);
     const existing = recentList().find((r) => r.seq === seq.name);
@@ -197,6 +203,7 @@ async function startFromPremiere() {
 }
 
 async function startFromFiles() {
+  if (S.busy) { alertLog("Espere a etapa que está rodando terminar."); return; }
   const files = await openFiles([{ name: "Áudio", extensions: ["wav", "mp3", "m4a", "aac", "flac", "ogg", "mp4", "mov"] }], true);
   if (!files.length) return;
   files.sort((a, b) => baseName(a).localeCompare(baseName(b), "pt", { numeric: true }));
@@ -215,15 +222,15 @@ async function startFromFiles() {
 
 $("btnNewVideo").onclick = () => (S.bridge.connected && S.bridge.info && S.bridge.info.sequence ? startFromPremiere() : startFromFiles());
 
-function alertLog(msg) { log(msg); progress(null); const p = $("stepPanel"); if (p) { const d = document.createElement("div"); d.className = "result"; d.innerHTML = `⚠️ ${esc(msg)}`; p.append(d); } }
+function alertLog(msg) { log(msg); progress(null); callHooks("alert", msg); const p = $("stepPanel"); if (p) { const d = document.createElement("div"); d.className = "result"; d.innerHTML = `⚠️ ${esc(msg)}`; p.append(d); } }
 
 // ---------------------------------------------------------------- EDITAR
 const STEPS = [
   { key: "entender", name: "Entender o vídeo", desc: "Junta a voz da sequência e transcreve cada palavra com o tempo dela.", action: "Analisar vídeo", run: runEntender, body: bodyEntender },
   { key: "decupar", name: "Decupar", desc: "Tira retakes, começos falsos, erros e comentários fora do roteiro. Você revisa frase por frase.", action: "Decupar", run: runDecupar, body: bodyDecupar },
   { key: "montagem", name: "Montagem", desc: "Cria uma sequência nova no Premiere com os cortes, intro, final, overlay, efeito e gameplay de fundo.", action: "Montar no Premiere", run: runMontagem, body: bodyMontagem },
-  { key: "legendas", name: "Legendas", desc: "Gera as legendas já alinhadas com o vídeo cortado e importa no seu projeto.", action: "Gerar legendas", run: runLegendas, body: bodyLegendas },
-  { key: "publicacao", name: "Publicação", desc: "Capítulos com os tempos reais do vídeo final, títulos e descrição.", action: "Gerar", run: runPublicacao, body: bodyPublicacao },
+  { key: "legendas", name: "Legendas", desc: "Gera as legendas alinhadas com o vídeo cortado. Você revisa aqui e importa no Premiere.", action: "Gerar legendas", run: runLegendas, body: bodyLegendas },
+  { key: "publicacao", name: "Publicação", desc: "Capítulos com os tempos reais do vídeo final, títulos e descrição.", get action() { return pubUsaApi() ? "Gerar" : "Copiar prompt"; }, run: runPublicacao, body: bodyPublicacao },
 ];
 
 function renderEdit() {
@@ -253,6 +260,7 @@ function renderPanel() {
   p.innerHTML = `<div class="panel-head"><div class="grow"><h2>${st.name}</h2><p>${st.desc}</p></div><button class="btn pink" id="stepRun" ${S.busy ? "disabled" : ""}>${ic("play")} ${st.action}</button></div><div id="stepBody"></div>`;
   $("stepRun").onclick = () => runStep(S.step);
   st.body($("stepBody"));
+  callHooks("panel", st, $("stepBody"));
 }
 
 // opções (toggle / número / texto) ligadas ao S.v.settings
@@ -285,22 +293,26 @@ function result(container, html) { const d = document.createElement("div"); d.cl
 
 async function runStep(i) {
   if (S.busy) return;
-  S.busy = true; renderEdit();
-  try { await STEPS[i].run(); S.v.done[STEPS[i].key] = true; saveVideo(); }
-  catch (e) { alertLog(e.message); S.busy = false; renderEdit(); return false; }
+  S.busy = true; S.lastError = null; renderEdit();
+  try { const r = await STEPS[i].run(); if (r !== "pendente") S.v.done[STEPS[i].key] = true; saveVideo(); }
+  catch (e) { S.lastError = { step: STEPS[i].key, name: STEPS[i].name, message: e.message, stack: e.stack, at: Date.now() }; log("✖ " + STEPS[i].name + ": " + e.message); progress(null); callHooks("stepError", S.lastError); S.busy = false; renderEdit(); return false; }
   progress(null);
   S.busy = false; renderEdit();
   return true;
 }
 
 $("btnRunAll").onclick = async () => {
+  if (S.busy || !S.v) return;
   const t0 = Date.now();
-  for (let i = 0; i < STEPS.length; i++) {
-    if (STEPS[i].key === "publicacao" && !pref.get("apiKey", "")) continue;
-    if (STEPS[i].key === "entender" && S.v.done.entender && S.v.words) continue; // já transcrito
-    S.step = i; renderEdit();
-    if (!(await runStep(i))) return;
-  }
+  S.runAll = true;
+  try {
+    for (let i = 0; i < STEPS.length; i++) {
+      if (STEPS[i].key === "publicacao" && pubUsaApi() && !pref.get("apiKey", "")) continue;
+      if (STEPS[i].key === "entender" && S.v.done.entender && S.v.words) continue; // já transcrito
+      S.step = i; renderEdit();
+      if (!(await runStep(i))) return;
+    }
+  } finally { S.runAll = false; }
   log(`⚡ Tudo pronto em ${Math.round((Date.now() - t0) / 1000)} s.`);
   S.step = 1; renderEdit();
 };
@@ -368,7 +380,7 @@ async function runEntender() {
     const w = new Whisper(path.join(S.paths.userData, "whisper"), log);
     words = await w.transcribe(r.voice16k, path.join(v.dir, "cache", "whisper"), {
       model: pref.get("whisperModel", "large-v3-turbo"),
-      onProgress: (f, what) => progress(0.2 + f * 0.8, what === "transcrição" ? "Transcrevendo" : `Baixando o ${what} (só na 1ª vez)`),
+      onProgress: (f, what, d) => progress(0.2 + f * 0.8, what === "transcrição" ? "Transcrevendo" : `Baixando o ${what} (só na 1ª vez)${d && d.total ? ` · ${Math.round(d.got / 2 ** 20)} de ${Math.round(d.total / 2 ** 20)} MB` : ""}`),
     });
     v.wordsSource = "Whisper";
   }
@@ -522,22 +534,21 @@ function bodyLegendas(b) {
   opt(b, "number", "capMaxChars", "Máximo de caracteres por legenda");
   opt(b, "toggle", "capUpper", "TUDO EM MAIÚSCULAS");
   opt(b, "toggle", "capStripEllipsis", "Tirar os \"...\" do fim das frases");
-  result(b, `O arquivo chega na pasta <b>AutoEdit</b> do projeto. A API do Premiere ainda não cria trilha de legenda sozinha: <b>arraste o .srt para a sequência</b> e aplique o seu estilo de legenda.`);
-  if (S.v.captionsFile) result(b, `Último: <b>${esc(baseName(S.v.captionsFile))}</b> · ${S.v.captionsCount} legendas`);
+  legendasEditor(b); // legendas-editor.js: lista editável + Importar no Premiere
 }
 async function runLegendas() {
   const v = S.v, s = v.settings;
   if (!v.montage) throw new Error("Faça a etapa 3 (Montagem) primeiro.");
   const lines = captions.buildCaptions(v.words, voiceClips(), { maxChars: s.capMaxChars, upper: s.capUpper, stripEllipsis: s.capStripEllipsis });
-  const file = path.join(v.dir, `${v.name.replace(/[^\wÀ-ú\- ]+/g, "")} - legendas.srt`);
-  fs.writeFileSync(file, captions.toSrt(lines), "utf8");
-  v.captionsFile = file; v.captionsCount = lines.length;
-  if (S.bridge.connected) { await bridge("importFiles", { paths: [file] }, 60000); log(`Legendas (${lines.length}) importadas no Premiere.`); }
-  else { log("Premiere desconectado: legendas salvas em " + file); ipcRenderer.invoke("shell:show", file); }
+  if (!(await legendasDefinir(lines))) return "pendente"; // legendas-editor.js
+  log(`Legendas geradas: ${lines.length} linhas. Revise e clique em "Importar no Premiere".`);
+  if (S.runAll) await legendasImportar();
 }
 
 // ---------- 5. Publicação
 function bodyPublicacao(b) {
+  if (!pubUsaApi()) return pubPromptBody(b); // publicacao-prompt.js
+  pubModoToggle(b);
   const r = S.v.publish;
   if (!pref.get("apiKey", "")) result(b, `Precisa da chave da API do Claude. Coloque em <a id="goSet">Ajustes</a>.`);
   const g = b.querySelector("#goSet"); if (g) g.onclick = () => showPage("pSettings");
@@ -552,6 +563,7 @@ function bodyPublicacao(b) {
   $("cpTags").onclick = (e) => { navigator.clipboard.writeText($("pubTags").value); e.target.textContent = "Copiado!"; };
 }
 async function runPublicacao() {
+  if (!pubUsaApi()) return pubPromptRun(); // publicacao-prompt.js
   const v = S.v, key = pref.get("apiKey", "");
   if (!key) throw new Error("Coloque a chave da API do Claude em Ajustes.");
   if (!v.montage) throw new Error("Faça a etapa 3 (Montagem) primeiro.");

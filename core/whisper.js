@@ -87,6 +87,22 @@ function download(url, dest, onProgress, opts = {}) {
 }
 function abortError() { const e = new Error("download cancelado"); e.code = "ABORT"; return e; }
 
+// Um download por arquivo de cada vez: se o Ajustes já está baixando o modelo e o
+// Entender pede o mesmo, o segundo espera o primeiro (e recebe o progresso também).
+const inflight = new Map();
+function shared(key, run, onProgress) {
+  let job = inflight.get(key);
+  if (!job) {
+    job = { listeners: new Set() };
+    job.promise = run((...a) => job.listeners.forEach((f) => { try { f(...a); } catch (_) {} }))
+      .finally(() => inflight.delete(key));
+    inflight.set(key, job);
+  }
+  if (onProgress) job.listeners.add(onProgress);
+  return job.promise;
+}
+const busy = (key) => inflight.has(key);
+
 function dirSize(p) {
   try {
     const st = fs.statSync(p);
@@ -122,9 +138,14 @@ class Whisper {
     return findFile(path.join(this.base, ENGINES[kind].dir), process.platform === "win32" ? "whisper-cli.exe" : "whisper-cli");
   }
 
-  async ensureEngine(kind, onProgress, opts = {}) {
-    let exe = this.exe(kind);
-    if (exe) return exe;
+  ensureEngine(kind, onProgress, opts = {}) {
+    const exe = this.exe(kind);
+    if (exe) return Promise.resolve(exe);
+    return shared(path.join(this.base, "engine-" + kind), (emit) => this._getEngine(kind, emit, opts), onProgress);
+  }
+
+  async _getEngine(kind, onProgress, opts) {
+    let exe;
     const zip = path.join(this.base, `engine-${kind}.zip`);
     this.log(`Baixando o motor do Whisper (${kind === "cuda" ? "placa NVIDIA" : "CPU"})...`);
     await download(ENGINES[kind].url, zip, (f, got, total, x) => onProgress && onProgress(f, "motor", { got, total, ...x }), { signal: opts.signal });
@@ -137,10 +158,19 @@ class Whisper {
 
   modelFile(name) { return path.join(this.base, "models", `ggml-${name}.bin`); }
 
-  async ensureModel(name, onProgress, opts = {}) {
+  ensureModel(name, onProgress, opts = {}) {
     const m = MODELS[name] || MODELS["large-v3-turbo"];
     const file = this.modelFile(name);
-    if (fs.existsSync(file) && fs.statSync(file).size > m.size * 0.95) return file;
+    if (fs.existsSync(file) && fs.statSync(file).size > m.size * 0.95) return Promise.resolve(file);
+    return shared(file, (emit) => this._getModel(name, emit, opts), onProgress);
+  }
+
+  // está baixando agora? (modelo pelo nome, motor por "engine-cuda"/"engine-cpu")
+  downloading(what) { return busy(what.startsWith("engine-") ? path.join(this.base, what) : this.modelFile(what)); }
+
+  async _getModel(name, onProgress, opts) {
+    const m = MODELS[name] || MODELS["large-v3-turbo"];
+    const file = this.modelFile(name);
     this.log(`Baixando o modelo ${name} (só na primeira vez)...`);
     await download(m.url, file, (f, got, total, x) => onProgress && onProgress(f, "modelo", { got, total, ...x }), { signal: opts.signal });
     if (fileSize(file) < m.size * 0.95) { try { fs.unlinkSync(file); } catch (_) {} throw new Error("o modelo baixado veio incompleto, tente de novo"); }

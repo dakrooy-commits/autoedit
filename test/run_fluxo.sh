@@ -9,6 +9,8 @@ exec unshare -n sh -c '
   python3 "'"$DIR"'/test/lo_up.py"
   export HOME=$(mktemp -d /tmp/aehome.XXXX)
   export FAKE_PREMIERE_OUT=$HOME/fake_imported.json
+  export AUTOEDIT_FFMPEG=${AUTOEDIT_FFMPEG:-$(command -v ffmpeg)} AUTOEDIT_FFPROBE=${AUTOEDIT_FFPROBE:-$(command -v ffprobe)}
+  export AUTOEDIT_SHOTS=${AUTOEDIT_SHOTS:-}
   export AUTOEDIT_SELFTEST="'"$TEST"'"
   node "'"$DIR"'/test/fake_premiere.js" > $HOME/fake.log 2>&1 &
   FP=$!
