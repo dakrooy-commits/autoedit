@@ -12,7 +12,12 @@
     const v = S.v;
     if (!v.montage) throw new Error("Faça a etapa 3 (Montagem) primeiro: os capítulos usam os tempos do vídeo final.");
     if (!v.words) throw new Error("Faça a etapa 1 (Entender o vídeo) primeiro.");
-    const post = v.post || null; // vídeo ligado a um post do Estúdio (se houver)
+    // vídeo ligado a um post do Estúdio (se houver): título e tema vêm de lá
+    let post = v.post || null;
+    if (!post && v.postId) {
+      const est = window.Ponte && Ponte._P && Ponte._P.st && Ponte._P.st.estudio;
+      post = ((est && est.posts) || []).find((x) => x.id === v.postId) || { title: v.postTitle };
+    }
     return promptCore.buildPrompt(v.words, voiceClips(), { duracao: v.montage.total, titulo: post && (post.title || post.titulo), tema: post && post.tema });
   }
 
@@ -37,6 +42,7 @@
     v.publish = { ...r, source: "prompt", at: Date.now(), for: sig(v.montage) };
     v.pubDesc = null;
     v.done.publicacao = true;
+    if (window.Ponte) Ponte.etapa("publicacao", true); // manda títulos, descrição e capítulos para o Estúdio
     saveVideo();
     log(`Resposta lida: ${r.titulos.length} títulos, ${r.capitulos.length} capítulos${r.avisos.length ? " · " + r.avisos.join(" ") : ""}.`);
     return r;
