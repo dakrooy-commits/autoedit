@@ -104,6 +104,7 @@ ipcMain.handle("ponte:abrirEstudio", () => {
   require("child_process").spawn(est.exe, est.args || [], { detached: true, stdio: "ignore" }).unref();
   return true;
 });
+if (process.env.AUTOEDIT_SELFTEST) ipcMain.handle("test:capture", async (e, file) => { require("fs").writeFileSync(file, (await e.sender.capturePage()).toPNG()); return file; });
 // dois cliques no atalho (ou o Estúdio abrindo o AutoEdit) só traz a janela que já está aberta
 let ponteSegunda = false;
 if (!process.env.AUTOEDIT_SELFTEST && !process.env.AUTOEDIT_SCREENSHOT) {

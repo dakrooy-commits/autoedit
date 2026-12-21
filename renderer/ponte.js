@@ -16,7 +16,12 @@ window.Ponte = (() => {
     return P.st;
   }
   const posts = () => (P.st ? P.st.estudio.posts : []);
-  const ligados = () => new Set((P.st ? P.st.videos : []).map((v) => v.postId).filter(Boolean));
+  // vídeos ligados: o que a varredura viu, corrigido pelo vídeo aberto (mais novo que a varredura)
+  const ligados = () => {
+    const s = new Set((P.st ? P.st.videos : []).filter((v) => !S.v || v.dir !== S.v.dir).map((v) => v.postId).filter(Boolean));
+    if (S.v && S.v.postId) s.add(S.v.postId);
+    return s;
+  };
   const dia = (d) => { if (!d) return ""; const x = new Date(d); return isNaN(x) ? "" : x.toLocaleDateString("pt-BR", { day: "numeric", month: "short" }); };
   const subPost = (p) => [ESTAGIO[p.stage], FORMATO[p.format], p.date && "sai " + dia(p.date), p.roteiro && p.roteiro.trim() ? "com roteiro" : "sem roteiro"].filter(Boolean).join(" · ");
 
@@ -38,6 +43,7 @@ window.Ponte = (() => {
   function renderHome() {
     const box = $("ponteHome");
     if (!box) return;
+    renderConn();
     const e = P.st && P.st.estudio;
     const lig = ligados();
     const lista = e && e.ok ? est.ordenarPosts(posts().filter((p) => p.stage === "fazendo" && !lig.has(p.id))) : [];
@@ -76,6 +82,12 @@ window.Ponte = (() => {
     const viaPremiere = S.bridge.connected && S.bridge.info && S.bridge.info.sequence;
     await (viaPremiere ? startFromPremiere() : startFromFiles());
     if (!S.v || S.v === antes) return; // cancelou ou deu erro
+    // a sequência já era de um vídeo ligado a outro post: pergunta antes de trocar
+    if (S.v.postId && S.v.postId !== post.id) {
+      const outro = S.v.postTitle || "outro post";
+      const sim = await ipcRenderer.invoke("dialog:confirm", `Esta sequência já é do vídeo "${S.v.name}", ligado a "${outro}". Ligar a "${post.title || "este post"}" no lugar?`);
+      if (!sim) { log(`Mantido o vínculo com "${outro}". Abra outra sequência para "${post.title}".`); return; }
+    }
     if (!ligar(post)) return;
     // vídeo novo leva o nome do post (vira o nome da sequência montada)
     if (!ETAPAS.some((k) => S.v.done[k]) && post.title && S.v.seq && S.v.name === S.v.seq.name) { S.v.name = post.title; saveVideo(); }
@@ -160,7 +172,9 @@ window.Ponte = (() => {
   // depois de cada saveVideo: reescreve autoedit.json (com folga para juntar várias gravações)
   function salvou() {
     clearTimeout(P.saveTimer);
-    P.saveTimer = setTimeout(() => ipcRenderer.invoke("ponte:publicar").catch(() => {}), 300);
+    P.saveTimer = setTimeout(async () => {
+      try { await ipcRenderer.invoke("ponte:publicar"); await atualizar(); } catch (_) {}
+    }, 300);
   }
 
   // ------------------------------------------------ pedidos do Estúdio
