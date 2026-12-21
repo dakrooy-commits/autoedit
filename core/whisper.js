@@ -15,28 +15,86 @@ const MODELS = {
   small: { url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin", size: 487601967 },
 };
 
-function download(url, dest, onProgress, redirects = 0) {
+// Baixa url -> dest com progresso, cancelamento e retomada.
+// onProgress(fração, baixados, total, { speed }) — speed em bytes/s.
+// opts: { signal (AbortSignal), resume (padrão true: continua do .part) }.
+// Se cancelar, o .part fica no disco e o próximo download continua de onde parou.
+function download(url, dest, onProgress, opts = {}) {
+  if (typeof opts === "number") opts = { redirects: opts }; // compatibilidade
+  const redirects = opts.redirects || 0;
+  const http = url.startsWith("http:") ? require("http") : https;
   return new Promise((resolve, reject) => {
     if (redirects > 8) return reject(new Error("redirecionamentos demais"));
+    if (opts.signal && opts.signal.aborted) return reject(abortError());
     const tmp = dest + ".part";
-    https.get(url, { headers: { "User-Agent": "AutoEdit" } }, (res) => {
+    let start = 0;
+    if (opts.resume !== false && redirects === 0) { try { start = fs.statSync(tmp).size; } catch (_) {} }
+    if (redirects > 0 && opts._start) start = opts._start;
+    const headers = { "User-Agent": "AutoEdit" };
+    if (start > 0) headers.Range = `bytes=${start}-`;
+    let req;
+    const onAbort = () => { if (req) req.destroy(abortError()); };
+    if (opts.signal) opts.signal.addEventListener("abort", onAbort, { once: true });
+    const done = (fn, v) => { if (opts.signal) opts.signal.removeEventListener("abort", onAbort); fn(v); };
+    req = http.get(url, { headers }, (res) => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
         res.resume();
         const next = new URL(res.headers.location, url).toString();
-        return resolve(download(next, dest, onProgress, redirects + 1));
+        return done(resolve, download(next, dest, onProgress, { ...opts, redirects: redirects + 1, _start: start }));
       }
-      if (res.statusCode !== 200) { res.resume(); return reject(new Error(`download falhou (${res.statusCode}): ${url}`)); }
-      const total = Number(res.headers["content-length"]) || 0;
-      let got = 0;
-      const out = fs.createWriteStream(tmp);
-      res.on("data", (c) => { got += c.length; if (onProgress && total) onProgress(got / total, got, total); });
+      if (res.statusCode === 416 && start > 0) {
+        // o .part já está completo (ou é lixo): começa de novo do zero
+        res.resume();
+        try { fs.unlinkSync(tmp); } catch (_) {}
+        return done(resolve, download(url, dest, onProgress, { ...opts, resume: false, redirects }));
+      }
+      if (res.statusCode !== 200 && res.statusCode !== 206) { res.resume(); return done(reject, new Error(`download falhou (${res.statusCode}): ${url}`)); }
+      const partial = res.statusCode === 206;
+      if (!partial) start = 0; // servidor ignorou o Range: recomeça
+      const len = Number(res.headers["content-length"]) || 0;
+      const total = len ? start + len : 0;
+      let got = start;
+      const samples = [[Date.now(), got]];
+      const out = fs.createWriteStream(tmp, { flags: partial ? "a" : "w" });
+      let failed = false;
+      const fail = (e) => { if (failed) return; failed = true; res.unpipe(out); out.end(() => done(reject, e)); };
+      res.on("data", (c) => {
+        got += c.length;
+        if (!onProgress) return;
+        const now = Date.now();
+        samples.push([now, got]);
+        while (samples.length > 2 && now - samples[0][0] > 3000) samples.shift();
+        const dt = (now - samples[0][0]) / 1000;
+        const speed = dt >= 0.1 ? (got - samples[0][1]) / dt : 0;
+        onProgress(total ? got / total : 0, got, total, { speed });
+      });
+      res.on("aborted", () => fail(new Error("conexão caiu no meio do download")));
+      res.on("error", fail);
+      req.on("error", fail);
+      out.on("error", fail);
       res.pipe(out);
-      out.on("finish", () => out.close(() => { fs.renameSync(tmp, dest); resolve(dest); }));
-      out.on("error", reject);
-      res.on("error", reject);
-    }).on("error", reject);
+      out.on("finish", () => {
+        if (failed) return;
+        out.close(() => {
+          if (total && got < total) return done(reject, new Error(`download incompleto (${got} de ${total} bytes)`));
+          try { fs.renameSync(tmp, dest); } catch (e) { return done(reject, e); }
+          done(resolve, dest);
+        });
+      });
+    });
+    req.on("error", (e) => done(reject, e));
   });
 }
+function abortError() { const e = new Error("download cancelado"); e.code = "ABORT"; return e; }
+
+function dirSize(p) {
+  try {
+    const st = fs.statSync(p);
+    if (st.isFile()) return st.size;
+    return fs.readdirSync(p).reduce((a, f) => a + dirSize(path.join(p, f)), 0);
+  } catch (_) { return 0; }
+}
+const fileSize = (p) => { try { return fs.statSync(p).size; } catch (_) { return 0; } };
 
 async function unzip(zipFile, destDir) {
   const extract = require("extract-zip");
@@ -64,12 +122,12 @@ class Whisper {
     return findFile(path.join(this.base, ENGINES[kind].dir), process.platform === "win32" ? "whisper-cli.exe" : "whisper-cli");
   }
 
-  async ensureEngine(kind, onProgress) {
+  async ensureEngine(kind, onProgress, opts = {}) {
     let exe = this.exe(kind);
     if (exe) return exe;
     const zip = path.join(this.base, `engine-${kind}.zip`);
     this.log(`Baixando o motor do Whisper (${kind === "cuda" ? "placa NVIDIA" : "CPU"})...`);
-    await download(ENGINES[kind].url, zip, (f) => onProgress && onProgress(f, "motor"));
+    await download(ENGINES[kind].url, zip, (f, got, total, x) => onProgress && onProgress(f, "motor", { got, total, ...x }), { signal: opts.signal });
     await unzip(zip, path.join(this.base, ENGINES[kind].dir));
     fs.unlinkSync(zip);
     exe = this.exe(kind);
@@ -77,13 +135,41 @@ class Whisper {
     return exe;
   }
 
-  async ensureModel(name, onProgress) {
+  modelFile(name) { return path.join(this.base, "models", `ggml-${name}.bin`); }
+
+  async ensureModel(name, onProgress, opts = {}) {
     const m = MODELS[name] || MODELS["large-v3-turbo"];
-    const file = path.join(this.base, "models", `ggml-${name}.bin`);
+    const file = this.modelFile(name);
     if (fs.existsSync(file) && fs.statSync(file).size > m.size * 0.95) return file;
     this.log(`Baixando o modelo ${name} (só na primeira vez)...`);
-    await download(m.url, file, (f) => onProgress && onProgress(f, "modelo"));
+    await download(m.url, file, (f, got, total, x) => onProgress && onProgress(f, "modelo", { got, total, ...x }), { signal: opts.signal });
+    if (fileSize(file) < m.size * 0.95) { try { fs.unlinkSync(file); } catch (_) {} throw new Error("o modelo baixado veio incompleto, tente de novo"); }
     return file;
+  }
+
+  // O que já está instalado (para a tela de Ajustes e o "Checar tudo").
+  status() {
+    const engines = {};
+    for (const k of Object.keys(ENGINES)) {
+      const exe = this.exe(k);
+      engines[k] = { installed: !!exe, exe, bytes: exe ? dirSize(path.join(this.base, ENGINES[k].dir)) : 0, partial: fileSize(path.join(this.base, `engine-${k}.zip.part`)) };
+    }
+    const models = {};
+    for (const [k, m] of Object.entries(MODELS)) {
+      const f = this.modelFile(k), b = fileSize(f);
+      models[k] = { installed: b > m.size * 0.95, bytes: b, expected: m.size, partial: fileSize(f + ".part"), file: f };
+    }
+    return { engines, models };
+  }
+
+  removeModel(name) {
+    const f = this.modelFile(name);
+    for (const x of [f, f + ".part"]) { try { fs.unlinkSync(x); } catch (_) {} }
+  }
+
+  removeEngine(kind) {
+    fs.rmSync(path.join(this.base, ENGINES[kind].dir), { recursive: true, force: true });
+    try { fs.unlinkSync(path.join(this.base, `engine-${kind}.zip.part`)); } catch (_) {}
   }
 
   run(exe, model, wav16k, outBase, onProgress) {
@@ -166,4 +252,4 @@ function dropHallucinations(words, env, thresholdDb) {
   });
 }
 
-module.exports = { Whisper, parseWhisperJson, dropHallucinations, download, MODELS, ENGINES };
+module.exports = { Whisper, parseWhisperJson, dropHallucinations, download, dirSize, MODELS, ENGINES };

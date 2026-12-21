@@ -1,6 +1,6 @@
 // "Premiere falso": roda o código REAL do plugin ponte, com uma sequência simulada (voz na A2).
 const Module = require("module"), fs = require("fs");
-const OUT = "/tmp/apptest/fake_imported.json";
+const OUT = process.env.FAKE_PREMIERE_OUT || "/tmp/apptest/fake_imported.json";
 const state = { imported: [], active: "Sequência 01", seeks: [] };
 const dump = () => fs.writeFileSync(OUT, JSON.stringify(state));
 const el = () => ({ textContent: "", className: "" });
