@@ -7,6 +7,7 @@
 // (ver ai.js), que trabalha em cima destas frases.
 
 const rep = require("./repeticoes.js");
+const ret = require("./retomadas.js");
 const roteiro = require("./roteiro.js");
 
 const DEFAULTS = {
@@ -323,7 +324,44 @@ function markCuts(phrasesIn, opts = {}) {
 
   // i) Gaguejos e repetições dentro das frases que ficam (corte palavra a palavra).
   if (o.stutters) applyStutters(phrases, o);
+  // j) Retomadas no meio da fala corrida (blocos longos do Whisper), atravessando as frases.
+  if (o.retomadas !== false) applyRetomadas(phrases, o);
   return phrases;
+}
+
+function applyRetomadas(phrases, o) {
+  const flat = [];
+  for (const p of phrases) {
+    if (!p.keep || p.isMarker || !p.words) continue;
+    const already = new Set();
+    for (const [a, b] of p.wordCuts || []) for (let t = a; t <= b; t++) already.add(t);
+    p.words.forEach((w, idx) => { if (!already.has(idx)) flat.push({ w, p, idx }); });
+  }
+  if (flat.length < 6) return;
+  const { cut } = ret.findRetomadas(flat.map((x) => x.w), o);
+  const byPhrase = new Map();
+  flat.forEach((x, t) => { if (cut[t]) { if (!byPhrase.has(x.p)) byPhrase.set(x.p, new Set()); byPhrase.get(x.p).add(x.idx); } });
+  for (const [p, set] of byPhrase) {
+    const prev = new Set();
+    for (const [a, b] of p.wordCuts || []) for (let t = a; t <= b; t++) prev.add(t);
+    const all = new Set([...prev, ...set]);
+    if (all.size >= p.words.length) { // a frase inteira era tentativa
+      p.keep = false; p.reason = "refeito logo em seguida";
+      delete p.wordCuts; delete p.cutSpans; delete p.wordCutKinds;
+      continue;
+    }
+    const flags = p.words.map((_, t) => all.has(t));
+    const ranges = [];
+    for (let t = 0; t < flags.length; t++) {
+      if (!flags[t]) continue;
+      let u = t; while (u + 1 < flags.length && flags[u + 1]) u++;
+      ranges.push([t, u]); t = u;
+    }
+    const oldKinds = new Map((p.wordCuts || []).map((r, q) => [r[0] + ":" + r[1], (p.wordCutKinds || [])[q]]));
+    p.wordCuts = ranges;
+    p.cutSpans = rep.cutSpans(p.words, ranges);
+    p.wordCutKinds = ranges.map((r) => oldKinds.get(r[0] + ":" + r[1]) || "retomada");
+  }
 }
 
 function applyStutters(phrases, o) {
