@@ -245,7 +245,7 @@ function alertLog(msg) { log(msg); progress(null); callHooks("alert", msg); cons
 // ---------------------------------------------------------------- EDITAR
 const STEPS = [
   { key: "entender", name: "Entender o vídeo", desc: "Junta a voz da sequência e transcreve cada palavra com o tempo dela.", action: "Analisar vídeo", run: runEntender, body: bodyEntender },
-  { key: "decupar", name: "Decupar", desc: "Tira retakes, começos falsos, erros e comentários fora do roteiro. Você revisa frase por frase.", action: "Decupar", run: runDecupar, body: bodyDecupar },
+  { key: "decupar", name: "Decupar", desc: "Tira retakes, começos falsos, erros e comentários fora do roteiro. Você revisa frase por frase.", get action() { return window.Registro && Registro.ativo() ? "Copiar transcrição" : "Decupar"; }, run: runDecupar, body: bodyDecupar },
   { key: "montagem", name: "Montagem", desc: "Cria uma sequência nova no Premiere com os cortes, intro, final, overlay, efeito e gameplay de fundo.", action: "Montar no Premiere", run: runMontagem, body: bodyMontagem },
   { key: "legendas", name: "Legendas", desc: "Gera as legendas alinhadas com o vídeo cortado. Você revisa aqui e importa no Premiere.", action: "Gerar legendas", run: runLegendas, body: bodyLegendas },
   { key: "publicacao", name: "Publicação", desc: "Capítulos com os tempos reais do vídeo final, títulos e descrição.", get action() { return pubUsaApi() ? "Gerar" : "Copiar prompt"; }, run: runPublicacao, body: bodyPublicacao },
@@ -429,9 +429,11 @@ function segments() {
 }
 function bodyDecupar(b) {
   const v = S.v;
-  opt(b, "toggle", "detectRetakes", "Detectar repetições e falas com erro", "Fica só a última tentativa de cada frase ou bloco.");
+  const porRegistro = window.Registro && Registro.tabs(b); // renderer/registro.js
+  if (porRegistro) Registro.body(b);
+  else opt(b, "toggle", "detectRetakes", "Detectar repetições e falas com erro", "Fica só a última tentativa de cada frase ou bloco.");
   opt(b, "toggle", "refineAudio", "Cortar silêncios e respirações pelo áudio");
-  opt(b, "toggle", "useAI", "Refinar com IA (Claude)", pref.get("apiKey", "") ? "Entende regravações com outras palavras e comentários fora do roteiro." : "Coloque a chave da API em Ajustes.");
+  if (!porRegistro) opt(b, "toggle", "useAI", "Refinar com IA (Claude)", pref.get("apiKey", "") ? "Entende regravações com outras palavras e comentários fora do roteiro." : "Coloque a chave da API em Ajustes.");
   adv(b, (d) => {
     opt(d, "number", "breathDb", "Respiração: dB abaixo da voz", "Menor corta mais respiração; maior protege o fim das palavras.");
     opt(d, "number", "minPause", "Pausa máxima dentro da frase (s)", "", { step: 0.05 });
@@ -504,6 +506,7 @@ async function seekPremiere(t) {
   catch (e) { log("Não consegui mover o playhead: " + e.message); }
 }
 async function runDecupar() {
+  if (window.Registro && Registro.ativo()) return Registro.run(); // decupagem pelo registro do Claude
   const v = S.v;
   if (!v.words) throw new Error("Faça a etapa 1 (Entender o vídeo) primeiro.");
   progress(0.3, "Decupando");
@@ -707,7 +710,7 @@ ipcRenderer.on("app:before-close", () => { try { saveVideo(); } catch (_) {} ipc
   log(`AutoEdit ${S.paths.version} pronto.`);
   await Ponte.init(); // Estúdio do canal (renderer/ponte.js)
   window.__S = S;
-  window.__api = { showPage, runStep, startFromPremiere, startFromFiles, loadVideo, renderEdit, seekPremiere, saveVideo };
+  window.__api = { showPage, runStep, startFromPremiere, startFromFiles, loadVideo, renderEdit, seekPremiere, saveVideo, segments };
   if (process.env.AUTOEDIT_SELFTEST) {
     try { await require(process.env.AUTOEDIT_SELFTEST)(S, window.__api, log); }
     catch (e) { log("AUTOTESTE FALHOU: " + e.stack); }

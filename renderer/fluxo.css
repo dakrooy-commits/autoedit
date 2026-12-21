@@ -91,3 +91,11 @@
 .chap { display: flex; gap: 12px; padding: 5px 14px; }
 .chap .tm { color: var(--pink); font-weight: 700; min-width: 48px; font-variant-numeric: tabular-nums; }
 .btn.copied { background: var(--ok); color: #1d2b22; }
+
+/* Decupar: abas Automático / Registro do Claude */
+.regtabs { display: inline-flex; gap: 4px; padding: 4px; background: #2b282f; border-radius: 999px; margin: 4px 0 6px; }
+.regtabs button { border: 0; background: transparent; color: #cfc9d6; font: 600 13px "Plus Jakarta Sans", sans-serif; padding: 8px 16px; border-radius: 999px; cursor: pointer; }
+.regtabs button:hover { color: #fff; }
+.regtabs button.on { background: #fb3c79; color: #fff; }
+.regtabs button:focus-visible { outline: 2px solid #fb3c79; outline-offset: 2px; }
+.regflow { margin-bottom: 10px; }

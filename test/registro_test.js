@@ -1,0 +1,35 @@
+const assert = require("assert");
+const reg = require("../core/registro.js");
+const dec = require("../core/decupagem.js");
+const txt = "apresentar um pouquinho De como que eu era quando eu era criança Desde pequeno eu sempre tive Meu próprio comum Desde pequeno Eu sempre tive meu próprio computador Eu sempre tive celular, eu sempre tive acesso A tudo isso de uma maneira muito eu. fui totalmente online E época que chegou a pandemia Isso tudo E que chegou essa E na época que chegou a pandemia Essa rotina que eu tinha intensificou pra caramba";
+const words = txt.split(" ").map((w, i) => ({ text: w, start: i * 0.32, end: i * 0.32 + 0.3 }));
+const lines = reg.buildLines(words);
+assert(lines.length >= 3, "quebra em linhas curtas");
+assert(lines.every((l) => l.words.length <= 30));
+const p = reg.buildPrompt(lines, { titulo: "Teste" });
+assert(/L1 \[0:00\]/.test(p) && /"cortes"/.test(p));
+const L = (re) => lines.find((l) => re.test(l.text)).n;
+const lA = L(/Meu próprio comum/), lB = L(/Isso tudo/);
+const answer = `Cortei os retakes.\n\`\`\`json\n{ "cortes": [ { "linha": ${lA}, "trecho": "Desde pequeno eu sempre tive meu próprio comum" }, { "linha": "L${lB}", "trecho": "época que chegou a pandemia isso tudo e" }, { "linha": 999, "tudo": true }, { "linha": ${lA}, "trecho": "frase que não existe aqui de jeito nenhum" } ] }\n\`\`\``;
+const r = reg.applyRegistro(answer, lines);
+assert.strictEqual(r.phrases.length, lines.length);
+assert.strictEqual(r.avisos.length, 2, "avisa linha inexistente e trecho não achado: " + r.avisos);
+const kept = [];
+for (const ph of r.phrases) {
+  if (!ph.keep) continue;
+  const l = lines[ph.linha - 1];
+  const gone = new Set(); for (const [a, b] of ph.wordCuts || []) for (let i = a; i <= b; i++) gone.add(i);
+  l.words.forEach((w, i) => { if (!gone.has(i)) kept.push(w.text); });
+}
+const out = kept.join(" ");
+assert(!/Meu próprio comum/.test(out) && /Desde pequeno Eu sempre tive meu próprio computador/.test(out), out);
+assert(!/Isso tudo/.test(out) && /na época que chegou a pandemia Essa rotina/.test(out), out);
+// trecho parecido (Claude mudou uma palavra) ainda acha
+assert.deepStrictEqual(reg.locate(lines[lA - 1].words, "Desde pequeno eu sempre tive meu proprio comun"), reg.locate(lines[lA - 1].words, "Desde pequeno eu sempre tive Meu próprio comum"));
+// as frases funcionam com os segmentos do app
+const segs = dec.keepSegments(r.phrases, {});
+assert(segs.length > 1);
+for (const s of segs) for (const ph of r.phrases) for (const [a, b] of ph.cutSpans || []) assert(!(s.start < b - 0.01 && s.end > a + 0.01 && s.start >= a - 0.01 && s.end <= b + 0.01));
+// JSON quebrado dá mensagem amigável
+assert.throws(() => reg.applyRegistro("sem json aqui", lines), /Não achei o JSON/);
+console.log("registro_test ok (" + lines.length + " linhas, " + r.resumo + ")");
