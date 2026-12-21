@@ -57,6 +57,14 @@ module.exports = async (S, api, log) => {
     S.v.settings.bgOn = false;
     for (let i = 0; i < 5; i++) {
       ok(await api.runStep(i), `etapa ${i + 1}`);
+      if (i === 4) { // publicação pelo caminho padrão: copiar o prompt e colar a resposta do Claude
+        S.step = 4; api.renderEdit(); await new Promise((r) => setTimeout(r, 300));
+        const ta = document.querySelector("#pubAnswer");
+        ok(!!ta, "  caixa para colar a resposta");
+        ta.value = "```json\n" + JSON.stringify({ capitulos: [{ tempo: "0:00", titulo: "As férias" }, { tempo: "2:10", titulo: "Two Hours Project" }, { tempo: "5:00", titulo: "As 3 regras" }],
+          titulos: ["Eu mudei minhas férias", "O desafio das 2 horas", "Parei de desperdiçar as férias"], descricao: "Neste vídeo eu conto...", tags: ["férias"] }) + "\n```";
+        document.querySelector('.pubflow [data-a="read"]').click();
+      }
       const k = ["entender", "decupar", "montagem", "legendas", "publicacao"][i];
       ok(await until(() => { const v = autoedit().videos.find((x) => x.postId === "p-ferias"); return v && v.steps[k] === "feito"; }, 3000), `  progresso de "${k}" chegou no autoedit.json`);
     }

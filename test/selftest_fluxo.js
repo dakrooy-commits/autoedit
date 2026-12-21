@@ -25,7 +25,7 @@ module.exports = async (S, api, log) => {
     api.showPage("pSettings");
     let res = await F.checarTudo();
     const by = (id) => res.find((r) => r.id === id);
-    ok(by("premiere").st === "ok" && /2\.0\.0/.test(by("premiere").detail), "checar: Premiere ok com versão do plugin — " + by("premiere").detail);
+    ok(by("premiere").st === "ok" && /Plugin \d+\.\d+\.\d+/.test(by("premiere").detail), "checar: Premiere ok com versão do plugin — " + by("premiere").detail);
     ok(by("sequencia").st === "ok" && /A2/.test(by("sequencia").detail), "checar: sequência com voz — " + by("sequencia").detail);
     ok(by("whisper").st === "warn", "checar: Whisper não baixado vira aviso com dica — " + by("whisper").fix);
     ok(by("ffmpeg").st === "ok", "checar: ffmpeg roda — " + by("ffmpeg").detail);
@@ -98,7 +98,7 @@ module.exports = async (S, api, log) => {
     $('.errbox [data-a="copy"]').click();
     await wait(300);
     const rep = F.buildReport(S.lastError);
-    ok(/RELATÓRIO DE ERRO · AutoEdit/.test(rep) && /Etapa: Decupar/.test(rep) && /plugin 2\.0\.0/.test(rep) && /Faça a etapa 1/.test(rep) && /## Registro/.test(rep), "relatório: versão, etapa, plugin, erro e registro");
+    ok(/RELATÓRIO DE ERRO · AutoEdit/.test(rep) && /Etapa: Decupar/.test(rep) && /plugin \d+\.\d+\.\d+/.test(rep) && /Faça a etapa 1/.test(rep) && /## Registro/.test(rep), "relatório: versão, etapa, plugin, erro e registro");
     ok(!rep.includes("segredo-123456") && /"apiKey":"\[escondida\]"/.test(rep), "relatório: chave da API escondida");
     ok(F.lastCopied.includes("RELATÓRIO DE ERRO"), "relatório: foi pra área de transferência");
     log("teste de segredo sk-ant-api03-abcdefghij no log");
