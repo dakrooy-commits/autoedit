@@ -17,6 +17,8 @@ window.Ponte = (() => {
   }
   const posts = () => (P.st ? P.st.estudio.posts : []);
   // vídeos ligados: o que a varredura viu, corrigido pelo vídeo aberto (mais novo que a varredura)
+  // abre o Estúdio; se ele nunca rodou neste PC não há como achar o .exe: avisa em vez de não fazer nada
+  const abrirEstudio = () => ipcRenderer.invoke("ponte:abrirEstudio").then((ok) => { if (!ok) log("Não achei o Estúdio do canal: abra ele uma vez neste PC e os dois se ligam sozinhos."); }, () => {});
   const ligados = () => {
     const s = new Set((P.st ? P.st.videos : []).filter((v) => !S.v || v.dir !== S.v.dir).map((v) => v.postId).filter(Boolean));
     if (S.v && S.v.postId) s.add(S.v.postId);
@@ -35,7 +37,7 @@ window.Ponte = (() => {
     el.className = "conn " + (e.online ? "on" : "off");
     $("ponteConnText").textContent = e.online ? "Estúdio aberto" : "Estúdio fechado";
     el.title = e.online ? "Os posts do Estúdio do canal aparecem no Início" : "Clique para abrir o Estúdio do canal";
-    el.onclick = e.online ? null : () => ipcRenderer.invoke("ponte:abrirEstudio");
+    el.onclick = e.online ? null : abrirEstudio;
   }
 
   // ------------------------------------------------ INÍCIO
@@ -124,7 +126,7 @@ window.Ponte = (() => {
     P.hashLink = hash;
     if (!e || !e.ok) {
       box.innerHTML = `<div class="ponte-link muted">${ic("doc")} <span>Abra o <a id="ponteOpenEst">Estúdio do canal</a> para ligar este vídeo a um post.</span></div>`;
-      const a = $("ponteOpenEst"); if (a) a.onclick = () => ipcRenderer.invoke("ponte:abrirEstudio");
+      const a = $("ponteOpenEst"); if (a) a.onclick = abrirEstudio;
       return;
     }
     const ord = est.ordenarPosts(posts());
