@@ -107,8 +107,9 @@ ipcMain.handle("ponte:abrirEstudio", () => {
   const est = ponte && ponte.estudio();
   if (!est || !est.ok) return false;
   if (est.online) return true;
-  if (!est.exe || !require("fs").existsSync(est.exe)) return false;
-  require("child_process").spawn(est.exe, est.args || [], { detached: true, stdio: "ignore" }).unref();
+  if (!est.exe || !path.isAbsolute(est.exe) || (process.platform === "win32" && !/\.exe$/i.test(est.exe)) || !require("fs").existsSync(est.exe)) return false;
+  // cwd na pasta do Estúdio: senão ele herda a pasta do AutoEdit e o Windows não deixa o atualizador renomeá-la
+  require("child_process").spawn(est.exe, est.args || [], { detached: true, stdio: "ignore", cwd: path.dirname(est.exe) }).unref();
   return true;
 });
 // dois cliques no atalho (ou o Estúdio abrindo o AutoEdit) só traz a janela que já está aberta
