@@ -1,7 +1,7 @@
 // AutoEdit Ponte: recebe comandos do programa AutoEdit e executa no Premiere.
 const ppro = require("premierepro");
 const uxp = require("uxp");
-const VERSION = "2.0.0";
+const VERSION = "2.1.0";
 const PORT = 39217;
 
 const $ = (id) => document.getElementById(id);
@@ -132,26 +132,63 @@ async function project() {
 }
 
 async function info() {
-  let projectName = null, sequence = null;
-  try { const p = await project(); projectName = p.name; const s = await p.getActiveSequence(); sequence = s ? s.name : null; } catch (_) {}
-  return { app: "Premiere Pro", plugin: VERSION, project: projectName, sequence };
+  let projectName = null, sequence = null, caps = null;
+  try {
+    const p = await project(); projectName = p.name;
+    const s = await p.getActiveSequence(); sequence = s ? s.name : null;
+    caps = await capabilities(p);
+  } catch (_) {}
+  return { app: "Premiere Pro", plugin: VERSION, project: projectName, sequence, caps: caps || baseCaps() };
 }
 
-async function findBin(p, name) {
-  const root = await p.getRootItem();
-  const items = await root.getItems();
-  for (const it of items) {
-    try { if (it.name === name) { const f = ppro.FolderItem.cast(it); if (f) return f; } } catch (_) {}
-  }
+// O que esta versão do Premiere deixa fazer (o programa se adapta).
+function baseCaps() {
+  return { listSequences: false, moveToBin: false, renameSequence: false, deleteSequence: false, closeSequence: false,
+    reload: typeof location !== "undefined" && !!location && typeof location.reload === "function" };
+}
+let capsCache = null;
+async function capabilities(p) {
+  if (capsCache && capsCache.project === p.name) return capsCache.caps;
+  const caps = baseCaps();
+  const fn = (o, k) => !!o && typeof o[k] === "function";
+  caps.listSequences = fn(p, "getSequences");
+  caps.deleteSequence = fn(p, "deleteSequence");
+  caps.closeSequence = fn(p, "closeSequence");
   try {
-    let created = null;
-    p.lockedAccess(() => p.executeTransaction((ca) => { ca.addAction(root.createBinAction(name, true)); }, "Criar bin AutoEdit"));
-    const again = await root.getItems();
-    for (const it of again) if (it.name === name) { created = ppro.FolderItem.cast(it); break; }
-    return created || root;
-  } catch (_) {
-    return root;
+    const root = await p.getRootItem();
+    const tx = fn(p, "executeTransaction") && fn(p, "lockedAccess");
+    caps.moveToBin = tx && fn(root, "createMoveItemAction") && fn(root, "createBinAction");
+    const md = ppro.Metadata && fn(ppro.Metadata, "createSetProjectMetadataAction");
+    caps.renameSequence = tx && (fn(root, "createSetNameAction") || !!md);
+  } catch (_) {}
+  capsCache = { project: p.name, caps };
+  return caps;
+}
+
+// Acha (ou cria) um bin. Aceita caminho: "AutoEdit/versões antigas".
+async function childBin(p, parent, name, create) {
+  const find = async () => {
+    for (const it of await parent.getItems()) {
+      try { if (it.name === name) { const f = ppro.FolderItem.cast(it); if (f) return f; } } catch (_) {}
+    }
+    return null;
+  };
+  let f = await find();
+  if (f || !create) return f;
+  try {
+    p.lockedAccess(() => p.executeTransaction((ca) => { ca.addAction(parent.createBinAction(name, true)); }, "Criar bin AutoEdit"));
+  } catch (_) {}
+  return find();
+}
+async function findBin(p, name, create = true) {
+  const root = await p.getRootItem();
+  let cur = root;
+  for (const part of String(name).split(/[\\/]/).filter(Boolean)) {
+    const next = await childBin(p, cur, part, create);
+    if (!next) return create ? cur : null;
+    cur = next;
   }
+  return cur;
 }
 
 async function importFiles({ paths, bin = "AutoEdit" }) {
@@ -178,12 +215,114 @@ async function importXml({ path, sequenceName, bin = "AutoEdit" }) {
   return { ...r, opened };
 }
 
+// ---------------------------------------------------------------- versões da montagem
+// Só mexe em sequências criadas pelo AutoEdit (nome com " - AutoEdit"). A sequência original nunca é tocada.
+const AUTOEDIT_RE = / - AutoEdit( v\d+)?$/;
+function guardAutoEdit(name, protect) {
+  if (!name || !AUTOEDIT_RE.test(name)) throw new Error(`por segurança só mexo em sequências do AutoEdit ("${name}")`);
+  if (Array.isArray(protect) && protect.includes(name)) throw new Error(`a sequência "${name}" é protegida`);
+}
+async function findSequence(p, { name, guid }) {
+  const all = await p.getSequences();
+  if (guid) { const g = all.find((s) => s.guid && String(s.guid.toString ? s.guid.toString() : s.guid) === guid); if (g) return g; }
+  return all.filter((s) => s.name === name).pop() || null;
+}
+const guidStr = (s) => { try { return s.guid ? String(s.guid.toString ? s.guid.toString() : s.guid) : null; } catch (_) { return null; } };
+
+async function listSequences() {
+  const p = await project();
+  if (typeof p.getSequences !== "function") throw new Error("esta versão do Premiere não lista sequências");
+  const active = await p.getActiveSequence();
+  const out = [];
+  for (const s of await p.getSequences()) {
+    let bin = null;
+    try { const it = await s.getProjectItem(); const pb = it && it.getParentBin ? await it.getParentBin() : null; bin = pb ? pb.name : null; } catch (_) {}
+    out.push({ name: s.name, guid: guidStr(s), active: !!active && (active === s || (guidStr(active) && guidStr(active) === guidStr(s)) || active.name === s.name), bin });
+  }
+  return out;
+}
+
+async function moveToBin({ name, guid, bin = "AutoEdit/versões antigas", protect, withParentBin = true }) {
+  guardAutoEdit(name, protect);
+  const p = await project();
+  const seq = await findSequence(p, { name, guid });
+  if (!seq) throw new Error(`não achei a sequência "${name}"`);
+  const target = await findBin(p, bin, true);
+  const root = await p.getRootItem();
+  const item = await seq.getProjectItem();
+  if (!item) throw new Error("a sequência não tem item no projeto");
+  // O Premiere cria um bin com o nome do .xml importado; se for só desta versão, leva o bin junto.
+  let moving = item;
+  try {
+    const parent = item.getParentBin ? await item.getParentBin() : null;
+    const base = name.replace(AUTOEDIT_RE, "");
+    if (withParentBin && parent && parent.name && parent.name !== "AutoEdit" && parent.name !== target.name &&
+        parent.name.startsWith(base) && / - AutoEdit/.test(parent.name) &&
+        !(await parent.getItems()).some((c) => c.name !== name && AUTOEDIT_RE.test(String(c.name).replace(/\.xml$/i, "")))) moving = ppro.ProjectItem && ppro.ProjectItem.cast ? (ppro.ProjectItem.cast(parent) || parent) : parent;
+  } catch (_) {}
+  let ok = false;
+  p.lockedAccess(() => {
+    ok = p.executeTransaction((ca) => { ca.addAction(root.createMoveItemAction(moving, target)); }, "AutoEdit: guardar versão antiga");
+  });
+  return { ok: ok !== false, bin, movedBin: moving !== item };
+}
+
+async function renameSequence({ name, guid, newName, protect }) {
+  guardAutoEdit(name, protect);
+  if (!newName || !AUTOEDIT_RE.test(newName)) throw new Error("nome novo inválido");
+  const p = await project();
+  const seq = await findSequence(p, { name, guid });
+  if (!seq) throw new Error(`não achei a sequência "${name}"`);
+  const item = await seq.getProjectItem();
+  let ok = false;
+  if (typeof item.createSetNameAction === "function") {
+    p.lockedAccess(() => { ok = p.executeTransaction((ca) => { ca.addAction(item.createSetNameAction(newName)); }, "AutoEdit: renomear"); });
+  } else if (ppro.Metadata && typeof ppro.Metadata.createSetProjectMetadataAction === "function") {
+    // plano B (fórum da Adobe): metadado Column.Intrinsic.Name
+    const NS = "http://ns.adobe.com/premierePrivateProjectMetaData/1.0/";
+    const xmp = require("uxp").xmp;
+    const meta = new xmp.XMPMeta(await ppro.Metadata.getProjectMetadata(item));
+    meta.setProperty(NS, "Column.Intrinsic.Name", newName);
+    const str = meta.serialize();
+    p.lockedAccess(() => { ok = p.executeTransaction((ca) => { ca.addAction(ppro.Metadata.createSetProjectMetadataAction(item, str, ["Column.Intrinsic.Name"])); }, "AutoEdit: renomear"); });
+  } else throw new Error("esta versão do Premiere não renomeia sequências");
+  return { ok: ok !== false, name: newName };
+}
+
+async function deleteSequence({ name, guid, protect }) {
+  guardAutoEdit(name, protect);
+  const p = await project();
+  if (typeof p.deleteSequence !== "function") throw new Error("esta versão do Premiere não apaga sequências");
+  const seq = await findSequence(p, { name, guid });
+  if (!seq) return { ok: true, missing: true };
+  const active = await p.getActiveSequence();
+  if (active && (active === seq || active.name === seq.name)) throw new Error(`a sequência "${name}" está aberta; não apago`);
+  if (typeof p.closeSequence === "function") { try { await p.closeSequence(seq); } catch (_) {} }
+  const ok = await p.deleteSequence(seq);
+  return { ok: !!ok };
+}
+
+// Recarrega o próprio código do disco (depois que o programa copiou a versão nova).
+async function reload() {
+  if (typeof location === "undefined" || !location || typeof location.reload !== "function") throw new Error("este painel não sabe se recarregar");
+  setTimeout(() => {
+    try { if (ws) { ws.onclose = null; ws.close(); } } catch (_) {}
+    location.reload();
+  }, 300);
+  return { ok: true, from: VERSION };
+}
+
 const COMMANDS = {
   ping: info,
   getActiveSequence,
   seek,
   importFiles,
   importXml,
+  listSequences,
+  moveToBin,
+  renameSequence,
+  deleteSequence,
+  reload,
 };
 
 async function handle(msg) {
