@@ -283,11 +283,11 @@ function parseWhisperJson(j) {
 }
 
 // Remove "palavras" que o Whisper inventa no silêncio (ex.: "Legendas pela comunidade Amara.org").
-function dropHallucinations(words, env, thresholdDb) {
+function dropHallucinations(words, env, thresholdDb, slack = 0) {
   if (!env) return words;
   return words.filter((w) => {
-    const i0 = Math.max(0, Math.floor(w.start / env.hop));
-    const i1 = Math.min(env.db.length, Math.ceil(w.end / env.hop) + 1);
+    const i0 = Math.max(0, Math.floor((w.start - slack) / env.hop));
+    const i1 = Math.min(env.db.length, Math.ceil((w.end + slack) / env.hop) + 1);
     let max = -200;
     for (let i = i0; i < i1; i++) if (env.db[i] > max) max = env.db[i];
     return max >= thresholdDb;

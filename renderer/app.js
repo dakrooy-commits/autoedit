@@ -425,6 +425,8 @@ function decOpts() {
 }
 function segments() {
   const v = S.v;
+  // decupagem pelo registro do Claude: fica tudo menos o que o registro tirou (buraco na transcrição não vira corte)
+  if (v.settings.decModo === "registro" && v.phrases.length && v.phrases[0].linha) return pl.segmentsFromCuts(v.phrases, envelope(), v.voice.duration, { ...v.settings, ...decOpts() });
   return pl.segmentsFor(v.phrases, envelope(), v.voice.duration, { ...v.settings, ...decOpts() });
 }
 function bodyDecupar(b) {

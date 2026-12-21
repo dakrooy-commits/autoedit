@@ -33,3 +33,16 @@ for (const s of segs) for (const ph of r.phrases) for (const [a, b] of ph.cutSpa
 // JSON quebrado dá mensagem amigável
 assert.throws(() => reg.applyRegistro("sem json aqui", lines), /Não achei o JSON/);
 console.log("registro_test ok (" + lines.length + " linhas, " + r.resumo + ")");
+// modo registro: buraco na transcrição (sem palavras) continua no vídeo; só sai o que o registro mandou
+{
+  const pl = require("../core/pipeline.js");
+  const ph = [
+    { id: 0, linha: 1, start: 0, end: 2, keep: true },
+    { id: 1, linha: 2, start: 9, end: 11, keep: false },           // tirada inteira: sai de 9 até 12 (começo da próxima)
+    { id: 2, linha: 3, start: 12, end: 15, keep: true, cutSpans: [[14, 15]] }, // fim da linha: vai até o começo da L4
+    { id: 3, linha: 4, start: 20, end: 22, keep: true },
+  ];
+  const segs = pl.segmentsFromCuts(ph, null, 25, {});
+  assert.deepStrictEqual(segs.map((s) => [s.start, s.end]), [[0, 9], [12, 14], [20, 25]], JSON.stringify(segs));
+  console.log("segmentsFromCuts ok (buraco 2–9 s ficou)");
+}

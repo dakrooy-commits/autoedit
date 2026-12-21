@@ -13,7 +13,35 @@ function loadEnvelope(wavPath) {
 function cleanWords(words, env, settings = {}) {
   if (!env) return words;
   const thr = refine.threshold(env, { ...refine.REFINE_DEFAULTS, breathDb: settings.breathDb || 20 });
-  return dropHallucinations(words, env, thr);
+  // folga: o tempo das palavras do Whisper às vezes escorrega uns décimos; e 10 dB abaixo do limiar ainda é voz baixa
+  const kept = dropHallucinations(words, env, thr - 10, 0.25);
+  // se ia sumir muita palavra, o problema é o tempo das palavras, não alucinação: não tira nada
+  if (words.length && kept.length < words.length * 0.97) return words;
+  return kept;
+}
+
+// Modo "registro": fica TODO o áudio, menos o que o registro mandou tirar; depois saem silêncios e
+// respirações pelo áudio. Assim um buraco na transcrição nunca vira corte de fala boa.
+function segmentsFromCuts(phrases, env, duration, settings = {}) {
+  const cuts = [];
+  phrases.forEach((p, i) => {
+    const next = phrases[i + 1];
+    const nextStart = next ? next.start : duration;
+    if (p.isMarker || !p.keep) { cuts.push([p.start, nextStart]); return; }
+    for (const [a, b] of p.cutSpans || []) cuts.push([a, b >= p.end - 0.02 ? nextStart : b]);
+  });
+  cuts.sort((x, y) => x[0] - y[0]);
+  const keep = [];
+  let t = 0;
+  for (const [a, b] of cuts) {
+    if (a > t + 0.01) keep.push({ start: t, end: a });
+    t = Math.max(t, b);
+  }
+  if (duration > t + 0.01) keep.push({ start: t, end: duration });
+  for (const k of keep) k.phrases = phrases.filter((p) => p.keep && p.end > k.start && p.start < k.end).map((p) => p.id);
+  if (!env || settings.refineAudio === false) return keep;
+  const speech = refine.speechIntervals([{ path: "voz", start: 0, end: duration, in: 0 }], new Map([["voz", env]]), { breathDb: settings.breathDb || 20 });
+  return refine.refineSegments(keep, speech, { minPause: settings.minPause || 0.3, breathDb: settings.breathDb || 20 });
 }
 
 function analyzePhrases(words, settings = {}) {
@@ -43,4 +71,4 @@ function peaks(env, step = 2) {
   return { data: Array.from(out, (v) => Math.round(v * 100) / 100), hop: env.hop * step };
 }
 
-module.exports = { loadEnvelope, cleanWords, analyzePhrases, segmentsFor, peaks };
+module.exports = { loadEnvelope, cleanWords, analyzePhrases, segmentsFor, segmentsFromCuts, peaks };
