@@ -2,6 +2,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell } = require("electron");
 const path = require("path");
 const { Bridge } = require("./core/bridge.js");
+const estudio = require("./core/estudio.js");
 
 let bridge = null;
 let mainWin = null;
@@ -66,7 +67,53 @@ function pluginDir() {
 ipcMain.handle("plugin:prepare", () => { const d = pluginDir(); return { dir: d, manifest: path.join(d, "manifest.json") }; });
 ipcMain.handle("plugin:folder", () => shell.openPath(pluginDir()));
 
+// ---- ponte com o Estúdio do canal (PONTE-DAKROOY.md)
+let ponte = null;
+let ponteFila = [], ponteRendererPronto = false; // pedidos que chegaram antes da tela abrir
+function ponteFocar() {
+  if (!mainWin || mainWin.isDestroyed()) return;
+  if (mainWin.isMinimized()) mainWin.restore();
+  mainWin.show();
+  // o Windows não deixa roubar o foco: fica por cima por um instante
+  mainWin.setAlwaysOnTop(true); mainWin.focus(); setTimeout(() => mainWin && !mainWin.isDestroyed() && mainWin.setAlwaysOnTop(false), 300);
+}
+function ponteReceber(p) {
+  if (p.acao === "abrirPost") ponteFocar();
+  if (ponteRendererPronto && mainWin && !mainWin.isDestroyed()) mainWin.webContents.send("ponte:pedido", p);
+  else ponteFila.push(p);
+}
+function ponteStart() {
+  ponte = new estudio.PonteAutoEdit({
+    dir: estudio.ponteDir(app.getPath("appData")),
+    videosRoot: path.join(app.getPath("documents"), "AutoEdit"),
+    version: app.getVersion(),
+    exe: process.execPath,
+    args: app.isPackaged ? null : [__dirname],
+  });
+  try { ponte.start(ponteReceber); } catch (e) { console.error("ponte do Estúdio:", e.message); }
+}
+ipcMain.handle("ponte:pronto", () => { ponteRendererPronto = true; const f = ponteFila; ponteFila = []; return f; });
+ipcMain.handle("ponte:estado", () => ({ dir: ponte && ponte.dir, estudio: ponte ? ponte.estudio() : { ok: false, posts: [] }, videos: ponte ? ponte.videos() : [] }));
+ipcMain.handle("ponte:publicar", () => { if (ponte) { ponte.publicar(); ponte.sincronizarRoteiros(); } return true; });
+ipcMain.handle("ponte:pedir", (e, acao, dados) => (ponte ? ponte.pedir(acao, dados) : null));
+ipcMain.handle("ponte:abrirEstudio", () => {
+  const est = ponte && ponte.estudio();
+  if (!est || !est.ok) return false;
+  if (est.online) return true;
+  if (!est.exe || !require("fs").existsSync(est.exe)) return false;
+  require("child_process").spawn(est.exe, est.args || [], { detached: true, stdio: "ignore" }).unref();
+  return true;
+});
+// dois cliques no atalho (ou o Estúdio abrindo o AutoEdit) só traz a janela que já está aberta
+let ponteSegunda = false;
+if (!process.env.AUTOEDIT_SELFTEST && !process.env.AUTOEDIT_SCREENSHOT) {
+  if (!app.requestSingleInstanceLock()) { ponteSegunda = true; app.quit(); }
+  else app.on("second-instance", () => ponteFocar());
+}
+
 app.whenReady().then(() => {
+  if (ponteSegunda) return;
+  ponteStart();
   bridge = new Bridge({ mailbox: path.join(app.getPath("appData"), "AutoEdit", "ponte") }).start();
   bridge.on("status", (st) => mainWin && !mainWin.isDestroyed() && mainWin.webContents.send("bridge:status", st));
   bridge.on("log", (m) => mainWin && !mainWin.isDestroyed() && mainWin.webContents.send("bridge:log", m));

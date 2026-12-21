@@ -15,6 +15,7 @@
       <a data-page="pSettings"><i class="ic gear"></i> Ajustes</a>
     </nav>
     <div class="grow"></div>
+    <div id="ponteConn" class="conn off hidden"><span class="dot"></span><span id="ponteConnText">Estúdio fechado</span></div>
     <div id="conn" class="conn off"><span class="dot"></span><span id="connText">Premiere desconectado</span></div>
   </aside>
 
@@ -38,6 +39,7 @@
           <button id="heroBtn" class="btn dark">Começar</button>
         </div>
       </div>
+      <div id="ponteHome"></div>
       <h2 class="sec">Continuar edição</h2>
       <div id="recent" class="list"></div>
     </section>
@@ -49,6 +51,7 @@
         <div>
           <h1 class="title" id="vidName">Sem vídeo</h1>
           <div class="chip" id="vidSeq"><i class="ic film"></i> <span>nenhuma sequência</span></div>
+          <div id="ponteLink" class="ponte-row"></div>
         </div>
         <div class="grow"></div>
         <button id="btnRunAll" class="btn pink big"><i class="ic play"></i> Executar tudo</button>
@@ -100,6 +103,7 @@
     </section>
   </main>
 
+  <script src="ponte.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

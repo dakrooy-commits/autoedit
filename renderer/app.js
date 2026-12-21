@@ -95,6 +95,7 @@ function saveVideo() {
   const rec = recentList().filter((r) => r.dir !== v.dir);
   rec.unshift({ dir: v.dir, name: v.name, seq: v.seq && v.seq.name, updatedAt: v.updatedAt, done: STEP_KEYS.filter((k) => v.done[k]).length });
   pref.set("recent", JSON.stringify(rec.slice(0, 12)));
+  Ponte.salvou(); // progresso para o Estúdio (renderer/ponte.js)
 }
 function recentList() { try { return JSON.parse(pref.get("recent", "[]")).filter((r) => fs.existsSync(path.join(r.dir, "estado.json"))); } catch (_) { return []; } }
 function loadVideo(dir) {
@@ -183,6 +184,7 @@ function renderHome() {
     el.onclick = () => { loadVideo(r.dir); S.step = Math.min(4, r.done); showPage("pEdit"); };
     box.append(el);
   }
+  Ponte.renderHome(); // posts do Estúdio (renderer/ponte.js)
 }
 
 async function startFromPremiere() {
@@ -243,6 +245,7 @@ function renderEdit() {
     list.append(li);
   });
   $("stepsCount").textContent = `${v ? STEP_KEYS.filter((k) => v.done[k]).length : 0} de 5 prontas`;
+  Ponte.renderLink(); // post do Estúdio (renderer/ponte.js)
   renderPanel();
 }
 
@@ -286,8 +289,8 @@ function result(container, html) { const d = document.createElement("div"); d.cl
 async function runStep(i) {
   if (S.busy) return;
   S.busy = true; renderEdit();
-  try { await STEPS[i].run(); S.v.done[STEPS[i].key] = true; saveVideo(); }
-  catch (e) { alertLog(e.message); S.busy = false; renderEdit(); return false; }
+  try { await STEPS[i].run(); S.v.done[STEPS[i].key] = true; Ponte.etapa(STEPS[i].key, true); saveVideo(); }
+  catch (e) { Ponte.etapa(STEPS[i].key, false, e); alertLog(e.message); S.busy = false; renderEdit(); return false; }
   progress(null);
   S.busy = false; renderEdit();
   return true;
@@ -592,6 +595,7 @@ ipcRenderer.on("app:before-close", () => { try { saveVideo(); } catch (_) {} ipc
   setBridge(await ipcRenderer.invoke("bridge:status"));
   renderHome();
   log(`AutoEdit ${S.paths.version} pronto.`);
+  await Ponte.init(); // Estúdio do canal (renderer/ponte.js)
   window.__S = S;
   window.__api = { showPage, runStep, startFromPremiere, startFromFiles, loadVideo, renderEdit, seekPremiere, saveVideo };
   if (process.env.AUTOEDIT_SELFTEST) {

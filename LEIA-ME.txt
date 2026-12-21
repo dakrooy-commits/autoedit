@@ -24,3 +24,13 @@ USO
    5 Publicação: capítulos, títulos e descrição (precisa da chave da API do Claude em Ajustes).
 
 Os dados de cada vídeo ficam em Documentos\AutoEdit\.
+
+ESTÚDIO DO CANAL (3.1)
+Com o Estúdio do canal aberto no mesmo PC, os dois conversam sozinhos (pasta %APPDATA%\dakrooy\ponte):
+- Início > "Do Estúdio": os posts em Fazendo que ainda não têm vídeo. "Começar edição" usa a
+  sequência ativa do Premiere (ou arquivos de áudio) e já liga o vídeo ao post.
+- Editar > "Post do Estúdio": liga ou troca o post do vídeo. O roteiro do post vai para
+  roteiro.txt na pasta do vídeo.
+- O Estúdio mostra quantas etapas já estão prontas. Depois da Publicação, títulos, descrição e
+  capítulos vão para o post como sugestão (você aceita lá).
+- No Estúdio, "Editar no AutoEdit" abre este programa direto no vídeo do post.
