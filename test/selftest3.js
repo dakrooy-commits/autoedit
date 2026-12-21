@@ -4,7 +4,7 @@ module.exports = async (S, api, log) => {
   const out = [];
   const ok = (c, m) => { out.push((c ? "✔ " : "✘ ") + m); if (!c) throw new Error(m); };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const st = () => JSON.parse(fs.readFileSync("/tmp/apptest/fake_imported.json", "utf8"));
+  const st = () => JSON.parse(fs.readFileSync(process.env.FAKE_PREMIERE_OUT || "/tmp/apptest/fake_imported.json", "utf8"));
   try {
     for (let i = 0; i < 40 && !(S.bridge.connected && S.bridge.info && S.bridge.info.sequence); i++) await wait(250);
     ok(S.bridge.connected, "Premiere conectado");
@@ -25,6 +25,7 @@ module.exports = async (S, api, log) => {
     const xml = fs.readFileSync(s.imported.find((p) => p.endsWith(".xml")), "utf8");
     ok(xml.includes("gameplay.mp4") && xml.includes("Intro.mov") && xml.includes("overlay.png") && xml.includes("score_tally.wav"), "XML com gameplay, intro, overlay e efeito");
     ok(await api.runStep(3), "4. Legendas");
+    await window.legendasImportar(); // as legendas agora são revisadas antes de importar
     s = st();
     const srt = fs.readFileSync(s.imported.find((p) => p.endsWith(".srt")), "utf8");
     ok(srt.includes("Na época da escola") && !srt.includes("contava os dias"), "legendas só com o que ficou");
@@ -32,6 +33,7 @@ module.exports = async (S, api, log) => {
       capitulos: [{ tempo: "0:00", titulo: "As férias" }, { tempo: "2:10", titulo: "Two Hours Project" }, { tempo: "5:00", titulo: "As 3 regras" }],
       titulos: ["Eu mudei minhas férias", "O desafio das 2 horas", "Parei de desperdiçar as férias"], descricao: "Neste vídeo eu conto...", tags: ["férias"] }) }] }) });
     localStorage.setItem("ae.apiKey", "sk-ant-teste");
+    localStorage.setItem("ae.pubApi", "1"); // caminho pela API (Avançado)
     ok(await api.runStep(4), "5. Publicação");
     // ouvir no Premiere: clique numa frase move o playhead da sequência original
     await api.seekPremiere(42);
@@ -43,5 +45,6 @@ module.exports = async (S, api, log) => {
   } catch (e) {
     log("AUTOTESTE FALHOU\n" + out.join("\n") + "\n" + e.message);
   }
-  fs.writeFileSync("/tmp/apptest/selftest3.txt", document.getElementById("log").textContent);
+  fs.writeFileSync(process.env.FAKE_PREMIERE_OUT ? process.env.HOME + "/selftest3.txt" : "/tmp/apptest/selftest3.txt", document.getElementById("log").textContent);
+  if (process.env.FAKE_PREMIERE_OUT) setTimeout(() => window.close(), 300);
 };

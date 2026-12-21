@@ -47,6 +47,12 @@ ipcMain.handle("app:paths", () => ({
   userData: app.getPath("userData"), documents: app.getPath("documents"), assets: assetsDir(), version: app.getVersion(),
 }));
 ipcMain.handle("shell:show", (e, p) => shell.showItemInFolder(p));
+// autoteste: tira foto da janela numa tela específica (só existe com AUTOEDIT_SELFTEST)
+if (process.env.AUTOEDIT_SELFTEST) ipcMain.handle("selftest:shot", async (e, file) => {
+  const img = await BrowserWindow.fromWebContents(e.sender).webContents.capturePage();
+  require("fs").writeFileSync(file, img.toPNG());
+  return file;
+});
 ipcMain.on("app:closed-ok", (e) => { const w = BrowserWindow.fromWebContents(e.sender); if (w) w.destroy(); });
 
 // ---- ponte com o Premiere
