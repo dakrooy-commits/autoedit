@@ -44,7 +44,8 @@
           ]
         }
       ],
-      "signAndEditExecutable": false
+      "signAndEditExecutable": false,
+      "artifactName": "${productName}-${version}-win.${ext}"
     },
     "directories": {
       "output": "dist"
@@ -66,5 +67,8 @@
   "devDependencies": {
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0"
+  },
+  "updates": {
+    "repo": "dakrooy-commits/autoedit"
   }
 }

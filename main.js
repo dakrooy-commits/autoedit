@@ -53,6 +53,8 @@ if (process.env.AUTOEDIT_SELFTEST) ipcMain.handle("selftest:shot", async (e, fil
   require("fs").writeFileSync(file, img.toPNG());
   return file;
 });
+// autotestes: foto da janela
+if (process.env.AUTOEDIT_SELFTEST) ipcMain.handle("test:capture", async (e, file) => { const img = await e.sender.capturePage(); require("fs").writeFileSync(file, img.toPNG()); return true; });
 ipcMain.on("app:closed-ok", (e) => { const w = BrowserWindow.fromWebContents(e.sender); if (w) w.destroy(); });
 
 // ---- ponte com o Premiere
@@ -62,15 +64,14 @@ ipcMain.handle("bridge:request", async (e, cmd, args, timeout) => {
   return bridge.request(cmd, args, timeout);
 });
 // Plugin: copia para uma pasta fixa (Documentos\AutoEdit\plugin-ponte) e o UXP Developer Tool carrega de lá.
+// (premiere) só reescreve o que mudou e informa a versão empacotada.
+let pluginSync = null;
 function pluginDir() {
-  const fs = require("fs");
-  const dest = path.join(app.getPath("documents"), "AutoEdit", "plugin-ponte");
-  const src = resourcesFile("plugin-ponte");
-  fs.mkdirSync(dest, { recursive: true });
-  for (const f of fs.readdirSync(src)) fs.copyFileSync(path.join(src, f), path.join(dest, f));
-  return dest;
+  const { syncPlugin } = require("./core/pluginsync.js");
+  pluginSync = syncPlugin(resourcesFile("plugin-ponte"), path.join(app.getPath("documents"), "AutoEdit", "plugin-ponte"));
+  return pluginSync.dir;
 }
-ipcMain.handle("plugin:prepare", () => { const d = pluginDir(); return { dir: d, manifest: path.join(d, "manifest.json") }; });
+ipcMain.handle("plugin:prepare", () => { const d = pluginDir(); return { dir: d, manifest: path.join(d, "manifest.json"), version: pluginSync.version }; });
 ipcMain.handle("plugin:folder", () => shell.openPath(pluginDir()));
 
 // ---- ponte com o Estúdio do canal (PONTE-DAKROOY.md)
@@ -110,7 +111,6 @@ ipcMain.handle("ponte:abrirEstudio", () => {
   require("child_process").spawn(est.exe, est.args || [], { detached: true, stdio: "ignore" }).unref();
   return true;
 });
-if (process.env.AUTOEDIT_SELFTEST) ipcMain.handle("test:capture", async (e, file) => { require("fs").writeFileSync(file, (await e.sender.capturePage()).toPNG()); return file; });
 // dois cliques no atalho (ou o Estúdio abrindo o AutoEdit) só traz a janela que já está aberta
 let ponteSegunda = false;
 if (!process.env.AUTOEDIT_SELFTEST && !process.env.AUTOEDIT_SCREENSHOT) {
@@ -118,10 +118,53 @@ if (!process.env.AUTOEDIT_SELFTEST && !process.env.AUTOEDIT_SCREENSHOT) {
   else app.on("second-instance", () => ponteFocar());
 }
 
+// ---- atualização pelo GitHub Releases (premiere)
+let updater = null, lastUpdate = null;
+function setupUpdater() {
+  const { Updater, finishPending } = require("./core/updater.js");
+  const pkg = require("./package.json");
+  const installDir = process.env.AUTOEDIT_UPDATE_INSTALLDIR || (app.isPackaged && process.platform === "win32" ? path.dirname(process.execPath) : null);
+  updater = new Updater({
+    version: app.getVersion(), repo: (pkg.updates && pkg.updates.repo) || undefined, apiBase: process.env.AUTOEDIT_UPDATES_API || undefined,
+    installDir, exeName: app.isPackaged ? path.basename(process.execPath) : "AutoEdit.exe", userData: app.getPath("userData"),
+    platform: process.env.AUTOEDIT_UPDATE_INSTALLDIR ? "win32" : process.platform,
+  });
+  let done = null;
+  try { done = finishPending(app.getPath("userData"), app.getVersion(), installDir); } catch (_) {}
+  const send = (ch, x) => mainWin && !mainWin.isDestroyed() && mainWin.webContents.send(ch, x);
+  const check = async () => { lastUpdate = await updater.check(); send("update:info", lastUpdate); return lastUpdate; };
+  ipcMain.handle("update:check", () => check());
+  ipcMain.handle("update:last", () => ({ info: lastUpdate, done }));
+  ipcMain.handle("update:install", async () => {
+    try {
+      const prep = await updater.prepare((f, what) => send("update:progress", { f, what }));
+      if (process.env.AUTOEDIT_UPDATE_NO_LAUNCH) return { ok: true, prep };
+      updater.launch(prep);
+      setTimeout(() => { if (mainWin && !mainWin.isDestroyed()) mainWin.close(); else app.quit(); }, 300);
+      return { ok: true };
+    } catch (e) {
+      const c = e.code;
+      const error = c === "TAMANHO" || c === "HASH" ? "O arquivo baixado veio diferente do publicado e foi descartado. Tente de novo."
+        : c === "PERM" || /EACCES|EPERM/.test(e.code || "") ? "Sem permissão na pasta do programa. Baixe pelo navegador e descompacte por cima."
+        : c === "ZIP" ? "O arquivo da versão nova veio incompleto (" + e.message + "). Tente de novo mais tarde."
+        : c === "MANUAL" ? "Daqui não dá para atualizar sozinho. Baixe pelo navegador."
+        : c === "ATUAL" || c === "BUSY" ? e.message
+        : "O download falhou. Confira a internet e tente de novo. (" + e.message + ")";
+      return { ok: false, error };
+    }
+  });
+  if (!process.env.AUTOEDIT_NO_UPDATES) {
+    setTimeout(check, Number(process.env.AUTOEDIT_UPDATE_DELAY || 8000));
+    setInterval(check, 6 * 3600 * 1000);
+  }
+}
+
 app.whenReady().then(() => {
   if (ponteSegunda) return;
   ponteStart();
-  bridge = new Bridge({ mailbox: path.join(app.getPath("appData"), "AutoEdit", "ponte") }).start();
+  bridge = new Bridge({ port: Number(process.env.AUTOEDIT_PORT) || undefined, mailbox: path.join(app.getPath("appData"), "AutoEdit", "ponte") }).start();
+  try { pluginDir(); } catch (_) {} // (premiere) deixa o plugin da pasta Documentos sempre na versão deste programa
+  setupUpdater();
   bridge.on("status", (st) => mainWin && !mainWin.isDestroyed() && mainWin.webContents.send("bridge:status", st));
   bridge.on("log", (m) => mainWin && !mainWin.isDestroyed() && mainWin.webContents.send("bridge:log", m));
   createWindow();

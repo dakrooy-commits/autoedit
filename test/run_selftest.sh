@@ -1,18 +1,20 @@
 #!/bin/bash
-# Uso: [SELFTEST=test/selftest_ponte.js OUTF=/tmp/x.txt PONTE_OUT=/tmp/x.txt] [EHOME=/tmp/casa-limpa] test/run_selftest.sh
-# roda o selftest3 com o Premiere falso, ponte do Estúdio numa pasta temporária
-cd /home/claude/wt/ponte
-export AUTOEDIT_FFMPEG=/usr/local/bin/ffmpeg AUTOEDIT_FFPROBE=/usr/bin/ffprobe
-export DAKROOY_PONTE=${DAKROOY_PONTE:-/tmp/ponte-selftest/ponte}
-OUTF=${OUTF:-/tmp/apptest/selftest3.txt}
-rm -f $OUTF
-mkdir -p $DAKROOY_PONTE
-node test/fake_premiere.js > /tmp/fake.log 2>&1 &
-FP=$!
-sleep 1
-HOME=${EHOME:-$HOME} AUTOEDIT_SELFTEST=${SELFTEST:-/home/claude/wt/ponte/test/selftest3.js} timeout ${TMO:-180} xvfb-run -a -s "-screen 0 1500x920x24" node_modules/.bin/electron . --no-sandbox > /tmp/el.log 2>&1 &
-EL=$!
-for i in $(seq 1 ${TMO:-180}); do [ -f $OUTF ] && break; sleep 1; done
-sleep 1
-kill $EL $FP 2>/dev/null; pkill -f "wt/ponte/node_modules" 2>/dev/null
-cat $OUTF 2>/dev/null | tail -45 || tail -20 /tmp/el.log
+# Roda um autoteste do app no Electron (xvfb), isolado: HOME, porta e estado do Premiere falso próprios.
+# Uso: test/run_selftest.sh test/selftest3.js [saida.txt]
+set -e
+cd "$(dirname "$0")/.."
+T="${1:-test/selftest3.js}"
+export AUTOEDIT_PORT="${AUTOEDIT_PORT:-$((39400 + RANDOM % 500))}"
+export HOME="${SELFTEST_HOME:-$(mktemp -d /tmp/ae-home-XXXX)}"
+export FAKE_OUT="$HOME/fake_imported.json"
+export AUTOEDIT_FFMPEG="${AUTOEDIT_FFMPEG:-ffmpeg}" AUTOEDIT_FFPROBE="${AUTOEDIT_FFPROBE:-ffprobe}"
+export AUTOEDIT_NO_UPDATES="${AUTOEDIT_NO_UPDATES-1}"
+export DAKROOY_PONTE="${DAKROOY_PONTE:-$HOME/ponte}"
+mkdir -p "$HOME/Documents" "$HOME/.config"
+echo 'XDG_DOCUMENTS_DIR="$HOME/Documents"' > "$HOME/.config/user-dirs.dirs" # Electron: Documentos = ~/Documents
+node test/fake_premiere.js & FP=$!
+sleep 1 # o plugin carrega antes do programa copiar a versão nova
+trap "kill $FP 2>/dev/null || true" EXIT
+AUTOEDIT_SELFTEST="$(pwd)/$T" timeout 300 xvfb-run -a node_modules/.bin/electron --no-sandbox --disable-gpu . >"$HOME/electron.log" 2>&1 || true
+cat "$HOME/selftest.out" 2>/dev/null || { echo "sem resultado"; tail -30 "$HOME/electron.log"; exit 1; }
+grep -q "AUTOTESTE OK" "$HOME/selftest.out"

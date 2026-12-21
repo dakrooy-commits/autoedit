@@ -380,12 +380,17 @@ async function runEntender() {
     v.wordsSource = "TurboScribe (" + baseName(srt) + ")";
     log(`Legenda encontrada: ${baseName(srt)}.`);
   } else {
+    // >>> premiere: reaproveita a transcrição por arquivo (pasta vigiada) e só transcreve o que faltar
+    const pv = window.__premiere && window.__premiere.cachedVoice ? await window.__premiere.cachedVoice(v, (f, what) => progress(0.2 + f * 0.8, what === "transcrição" || !what ? "Transcrevendo" : `Baixando o ${what} (só na 1ª vez)`)) : null;
+    if (pv) { words = pv.words; v.wordsSource = pv.source; } else {
+    // <<< premiere
     const w = new Whisper(path.join(S.paths.userData, "whisper"), log);
-    words = await w.transcribe(r.voice16k, path.join(v.dir, "cache", "whisper"), {
+    words = await core("watch.js").exclusive(() => w.transcribe(r.voice16k, path.join(v.dir, "cache", "whisper"), {
       model: pref.get("whisperModel", "large-v3-turbo"),
       onProgress: (f, what, d) => progress(0.2 + f * 0.8, what === "transcrição" ? "Transcrevendo" : `Baixando o ${what} (só na 1ª vez)${d && d.total ? ` · ${Math.round(d.got / 2 ** 20)} de ${Math.round(d.total / 2 ** 20)} MB` : ""}`),
-    });
+    }));
     v.wordsSource = "Whisper";
+    } // premiere
   }
   const clean = pl.cleanWords(words, env, v.settings);
   if (clean.length < words.length) log(`${words.length - clean.length} palavra(s) inventada(s) no silêncio removida(s).`);
@@ -496,6 +501,7 @@ function bodyMontagem(b) {
     opt(d, "toggle", "overlayAll", "Overlay também em cima da intro e do final");
   });
   if (v.montage) result(b, `Última montagem: sequência <b>${esc(v.montage.seqName)}</b> · ${fmt(v.montage.total)} · ${v.montage.cuts} cortes`);
+  if (window.__premiere && window.__premiere.versionsCard) window.__premiere.versionsCard(b, v); // >>> premiere
 }
 async function runMontagem() {
   const v = S.v, s = v.settings;
@@ -506,7 +512,11 @@ async function runMontagem() {
   const probeOr = async (f, d) => { try { const p = await media.probe(f); return p; } catch (_) { return { duration: d, hasAudio: true }; } };
   const intro = s.intro ? await probeOr(a.intro, 3) : null;
   const sfx = s.sfx ? await probeOr(a.sfx, 0.51) : null;
-  const seqName = `${v.name} - AutoEdit`;
+  // >>> premiere: versões (v2, v3...) em vez de sempre "<nome> - AutoEdit"
+  const versoes = core("versoes.js");
+  const plan = await versoes.planName(v, { bridge, bridgeState: S.bridge });
+  const seqName = plan.seqName;
+  // <<< premiere
   const introObj = intro ? { path: a.intro, duration: intro.duration, hasAudio: intro.hasAudio } : null;
   const { xml, frames, fps, ranges } = buildXmeml({
     name: seqName, fps: v.seq.fps, width: v.seq.width, height: v.seq.height,
@@ -520,15 +530,25 @@ async function runMontagem() {
   });
   const file = path.join(v.dir, `${seqName.replace(/[^\wÀ-ú\- ]+/g, "")}.xml`);
   fs.writeFileSync(file, xml);
-  v.montage = { seqName, total: frames.total / fps, cuts: ranges.length, ranges, xml: file };
+  const prevMontage = v.montage;
+  v.montage = { seqName, total: frames.total / fps, cuts: ranges.length, ranges, xml: file, createdAt: Date.now() };
+  const vctx = { bridge, bridgeState: S.bridge, deleteOld: pref.get("deleteOldVersions", "0") === "1" };
   if (!S.bridge.connected) {
     log("Premiere desconectado: importe à mão (Arquivo > Importar) " + file);
+    const tmp0 = { ...v, montage: prevMontage };
+    await versoes.afterImport(tmp0, { n: plan.n, seqName, xml: file }, { ...vctx, connected: false });
+    v.versions = tmp0.versions;
     ipcRenderer.invoke("shell:show", file);
     return;
   }
   progress(0.7, "Criando a sequência no Premiere");
   const r = await bridge("importXml", { path: file, sequenceName: seqName }, 120000);
   log(`Sequência "${seqName}" criada no Premiere${r.opened ? " e aberta" : ""} (pasta AutoEdit).`);
+  // >>> premiere: guarda (ou apaga) as versões antigas
+  const tmp = { ...v, montage: prevMontage };
+  for (const m of await versoes.afterImport(tmp, { n: plan.n, seqName, xml: file }, vctx)) log(m);
+  v.versions = tmp.versions;
+  // <<< premiere
 }
 
 // ---------- 4. Legendas

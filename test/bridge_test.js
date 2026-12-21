@@ -1,7 +1,7 @@
 // Roda o código REAL do plugin ponte num Premiere simulado e conecta no código REAL da ponte do programa.
 const Module = require("module"), fs = require("fs"), path = require("path"), os = require("os"), assert = require("assert");
 const { Bridge } = require("../core/bridge.js");
-const PLUGIN = "/home/claude/autoedit-ponte/main.js";
+const PLUGIN = path.join(__dirname, "..", "build-res", "plugin-ponte", "main.js");
 
 function loadPlugin({ useWs, home }) {
   const imported = [];

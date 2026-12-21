@@ -1,4 +1,4 @@
-AutoEdit 3.0 — aplica a edição direto no Premiere
+AutoEdit 3.1 — aplica a edição direto no Premiere
 ==================================================
 
 INSTALAR (sem Creative Cloud)
@@ -34,3 +34,13 @@ Com o Estúdio do canal aberto no mesmo PC, os dois conversam sozinhos (pasta %A
 - O Estúdio mostra quantas etapas já estão prontas. Depois da Publicação, títulos, descrição e
   capítulos vão para o post como sugestão (você aceita lá).
 - No Estúdio, "Editar no AutoEdit" abre este programa direto no vídeo do post.
+
+NOVO NA 3.1
+- Montou de novo? A sequência vira "<nome> - AutoEdit v2", v3... e a antiga vai para o bin
+  AutoEdit > versões antigas (ou é apagada, se ligar "Apagar versões antigas" em Ajustes).
+  A sua sequência original nunca é mexida.
+- Pasta vigiada (Ajustes): solte os áudios da gravação numa pasta e o AutoEdit já transcreve
+  em segundo plano. No "Entender", o que já está pronto não é transcrito de novo.
+- Botão "Atualizar" na lateral quando sair versão nova (procura ao abrir e a cada 6 horas).
+- O plugin se atualiza sozinho. Se aparecer "Plugin atualizado", clique em ••• > Reload
+  na linha do AutoEdit Ponte no UXP Developer Tool.
