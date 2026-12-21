@@ -41,7 +41,19 @@ function segmentsFromCuts(phrases, env, duration, settings = {}) {
   for (const k of keep) k.phrases = phrases.filter((p) => p.keep && p.end > k.start && p.start < k.end).map((p) => p.id);
   if (!env || settings.refineAudio === false) return keep;
   const speech = refine.speechIntervals([{ path: "voz", start: 0, end: duration, in: 0 }], new Map([["voz", env]]), { breathDb: settings.breathDb || 20 });
-  return refine.refineSegments(keep, speech, { minPause: settings.minPause || 0.3, breathDb: settings.breathDb || 20 });
+  const segs = refine.refineSegments(keep, speech, { minPause: settings.minPause || 0.3, breathDb: settings.breathDb || 20 });
+  return settings.dropBlips === false ? segs : dropBlips(segs, settings.blipMax || 0.45);
+}
+
+// Pedacinho solto de fala (< ~0,45 s) com pausa dos dois lados: quase sempre é gaguejo ou começo
+// de palavra que a legenda não escreveu ("a gen- a gente"). Sai.
+function dropBlips(segs, max) {
+  return segs.filter((s, i) => {
+    if (s.end - s.start >= max) return true;
+    const gapBefore = i > 0 ? s.start - segs[i - 1].end : 1;
+    const gapAfter = i < segs.length - 1 ? segs[i + 1].start - s.end : 1;
+    return !(gapBefore >= 0.2 && gapAfter >= 0.2);
+  });
 }
 
 function analyzePhrases(words, settings = {}) {
@@ -71,4 +83,4 @@ function peaks(env, step = 2) {
   return { data: Array.from(out, (v) => Math.round(v * 100) / 100), hop: env.hop * step };
 }
 
-module.exports = { loadEnvelope, cleanWords, analyzePhrases, segmentsFor, segmentsFromCuts, peaks };
+module.exports = { loadEnvelope, cleanWords, analyzePhrases, segmentsFor, segmentsFromCuts, dropBlips, peaks };

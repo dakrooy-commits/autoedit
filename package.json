@@ -1,6 +1,6 @@
 {
   "name": "autoedit",
-  "version": "3.2.1",
+  "version": "3.2.2",
   "description": "Edição automática dos vídeos",
   "main": "main.js",
   "scripts": {

@@ -73,7 +73,7 @@ const bridge = (cmd, args, timeout) => ipcRenderer.invoke("bridge:request", cmd,
 
 // ---------------------------------------------------------------- vídeo (estado salvo)
 const DEFAULTS = {
-  autoSrt: true, detectRetakes: true, useAI: false, refineAudio: true,
+  autoSrt: true, detectRetakes: true, useAI: false, refineAudio: true, dropBlips: true,
   breathDb: 20, minPause: 0.3, padIn: 0.10, padOut: 0.18, gapSplit: 0.55, markerWords: "corta",
   intro: true, outro: true, overlay: true, overlayAll: false, sfx: true, sfxDb: 0, contentOffset: 1.5,
   alternate: true, overlap: 0.12, bgOn: true, bgPath: null, bgDuration: 0,
@@ -391,8 +391,20 @@ async function runEntender() {
     const raw = parseSubtitles(fs.readFileSync(srt, "utf8"));
     // a legenda é de UM arquivo: leva para o tempo da sequência
     const files = [...new Set(v.seq.voice.map((i) => i.path))];
-    const target = files.find((f) => path.parse(f).name.toLowerCase().replace(/[^a-z0-9]/g, "").includes(path.parse(srt).name.toLowerCase().replace(/[^a-z0-9]/g, ""))) || files[0];
-    words = files.length === 1 || target ? mapWordsToSequence(raw, v.seq.voice.filter((i) => i.path === target)) : raw;
+    const nm = (f) => path.parse(f).name.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const byName = files.find((f) => nm(f).includes(nm(srt)) || nm(srt).includes(nm(f)));
+    const srtEnd = raw.length ? raw[raw.length - 1].end : 0;
+    const seqEnd = Math.max(0, ...v.seq.voice.map((i) => i.end));
+    // De qual áudio é a legenda? Arquivo com o mesmo nome > único arquivo > a voz da sequência inteira (SRT exportado da timeline)
+    const target = byName || (files.length === 1 ? files[0] : null);
+    let mapped = target ? mapWordsToSequence(raw, v.seq.voice.filter((i) => i.path === target)) : null;
+    if (!mapped || (mapped.length < raw.length * 0.6 && srtEnd <= seqEnd + 10)) {
+      // não encaixou num arquivo: a legenda é da voz já montada na sequência (mesmo tempo da timeline)
+      mapped = raw;
+      log(`A legenda cobre ${fmt(srtEnd)} e a voz na sequência ${fmt(seqEnd)}: usando os tempos da própria sequência.`);
+    }
+    words = mapped;
+    if (words.length < raw.length * 0.9) log(`⚠ Só ${words.length} de ${raw.length} palavras da legenda caíram em cima da voz da sequência. Confira se o .srt é deste áudio.`);
     v.wordsSource = "TurboScribe (" + baseName(srt) + ")";
     log(`Legenda encontrada: ${baseName(srt)}.`);
   } else {
@@ -435,6 +447,7 @@ function bodyDecupar(b) {
   if (porRegistro) Registro.body(b);
   else opt(b, "toggle", "detectRetakes", "Detectar repetições e falas com erro", "Fica só a última tentativa de cada frase ou bloco.");
   opt(b, "toggle", "refineAudio", "Cortar silêncios e respirações pelo áudio");
+  if (porRegistro) opt(b, "toggle", "dropBlips", "Tirar pedacinhos soltos", "Gaguejos curtos que a legenda não escreve (menos de meio segundo, com pausa dos dois lados).");
   if (!porRegistro) opt(b, "toggle", "useAI", "Refinar com IA (Claude)", pref.get("apiKey", "") ? "Entende regravações com outras palavras e comentários fora do roteiro." : "Coloque a chave da API em Ajustes.");
   adv(b, (d) => {
     opt(d, "number", "breathDb", "Respiração: dB abaixo da voz", "Menor corta mais respiração; maior protege o fim das palavras.");

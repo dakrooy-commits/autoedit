@@ -46,3 +46,11 @@ console.log("registro_test ok (" + lines.length + " linhas, " + r.resumo + ")");
   assert.deepStrictEqual(segs.map((s) => [s.start, s.end]), [[0, 9], [12, 14], [20, 25]], JSON.stringify(segs));
   console.log("segmentsFromCuts ok (buraco 2–9 s ficou)");
 }
+{
+  const pl = require("../core/pipeline.js");
+  // sem envelope não refina; testa o filtro direto pelos segmentos de um registro com pedacinho solto
+  const ph = [{ id: 0, linha: 1, start: 0, end: 30, keep: true, cutSpans: [[5, 5.6], [5.9, 7]] }];
+  const segs = pl.segmentsFromCuts(ph, null, 30, {});
+  assert.deepStrictEqual(segs.map((s) => [s.start, s.end]), [[0, 5], [5.6, 5.9], [7, 30]]);
+  console.log("pedacinho só sai quando o áudio é refinado (com envelope)");
+}
