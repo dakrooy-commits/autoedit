@@ -69,6 +69,7 @@ module.exports = async (S, api, log) => {
     ok(await until(() => F.whisperJob() && /modelo/.test(F.whisperJob().label) && F.whisperJob().got > 1.5 * 2 ** 20), "whisper: motor baixado, modelo baixando");
     await wait(300);
     ok(/MB de .* · \d+% · [\d,]+ MB\/s/.test($(".dlinfo").textContent), "whisper: progresso com bytes, % e velocidade — " + $(".dlinfo").textContent);
+    $("#whisperBox").scrollIntoView({ block: "center" });
     await shot("whisper-baixando");
     $("#whCancel").click();
     ok(await until(() => !F.whisperJob()), "whisper: cancelou");
@@ -77,6 +78,7 @@ module.exports = async (S, api, log) => {
     $("#whDownload").click();
     ok(await until(() => /Pronto pra transcrever/.test($("#whisperBox").textContent), 20000), "whisper: continuou e terminou");
     ok(/Instalado · 6 MB/.test($("#whisperBox").textContent), "whisper: mostra o tamanho instalado");
+    $("#whisperBox").scrollIntoView({ block: "center" });
     await shot("whisper");
     res = await F.checarTudo();
     ok(by("whisper").st === "ok", "checar: Whisper ok depois de baixar — " + by("whisper").detail);

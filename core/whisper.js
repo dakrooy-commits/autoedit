@@ -82,7 +82,8 @@ function download(url, dest, onProgress, opts = {}) {
         });
       });
     });
-    req.on("error", (e) => done(reject, e));
+    // erro antes da resposta (depois dela, quem trata é o fail, que espera o .part ser gravado)
+    req.on("error", (e) => { if (!req.res) done(reject, e); });
   });
 }
 function abortError() { const e = new Error("download cancelado"); e.code = "ABORT"; return e; }

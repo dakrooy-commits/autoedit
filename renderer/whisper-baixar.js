@@ -102,6 +102,7 @@
         if (it.kind === "model") { job.label = `Baixando o modelo ${it.id}`; await w.ensureModel(it.id, onP, { signal: job.ac.signal }); }
         else { job.label = `Baixando o ${ENGINE_NAME[it.id].toLowerCase()}`; await w.ensureEngine(it.id, onP, { signal: job.ac.signal }); }
         job.got = job.total = 0; job.speed = 0;
+        render(); // atualiza a lista (o que acabou de baixar já aparece como instalado)
       }
       job = null;
       log("Whisper baixado e pronto.");
