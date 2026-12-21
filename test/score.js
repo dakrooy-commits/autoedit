@@ -19,9 +19,17 @@ for (const p of raw) {
   p.words.forEach((w, i) => shouldKeep.set(w, i < at));
 }
 
-const { phrases } = dec.analyze(words, {});
+const OPTS = process.env.SCORE_OPTS ? JSON.parse(process.env.SCORE_OPTS) : {};
+const { phrases } = dec.analyze(words, OPTS);
 const kept = new Set();
-for (const p of phrases) if (p.keep) p.words.forEach((w) => kept.add(w));
+let wordCutCount = 0;
+for (const p of phrases) {
+  if (!p.keep) continue;
+  const out = new Set();
+  for (const [a, b] of p.wordCuts || []) for (let i = a; i <= b; i++) out.add(i);
+  wordCutCount += out.size;
+  p.words.forEach((w, i) => { if (!out.has(i)) kept.add(w); });
+}
 
 let wrongKeep = 0, wrongCut = 0, total = 0;
 const issues = [];
@@ -37,7 +45,7 @@ for (const p of raw) {
   if (wk || wc) issues.push({ id: p.id, wk, wc, text: p.text });
 }
 const acc = (100 * (total - wrongKeep - wrongCut)) / total;
-console.log(`Acerto: ${acc.toFixed(1)}% das palavras · ficou e devia sair: ${wrongKeep} · saiu e devia ficar: ${wrongCut} · frases com erro: ${issues.length}`);
+console.log(`Acerto: ${acc.toFixed(1)}% das palavras · ficou e devia sair: ${wrongKeep} · saiu e devia ficar: ${wrongCut} · frases com erro: ${issues.length} · palavras cortadas por gaguejo: ${wordCutCount}`);
 if (process.argv.includes("--verbose"))
   for (const i of issues) {
     const why = phrases.filter((p) => p.words.some((w) => raw[i.id].words.includes(w))).map((p) => (p.keep ? "✔" : "✘ " + p.reason)).join(" | ");

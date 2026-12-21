@@ -6,6 +6,9 @@
 // regravados com outras palavras, comentários fora do roteiro) fica com a IA
 // (ver ai.js), que trabalha em cima destas frases.
 
+const rep = require("./repeticoes.js");
+const roteiro = require("./roteiro.js");
+
 const DEFAULTS = {
   gapSplit: 0.55,        // pausa (s) que separa uma frase da outra
   padIn: 0.10,
@@ -17,6 +20,12 @@ const DEFAULTS = {
   abandonPause: 10,      // frase interrompida + pausa maior que isso = abandonada
   retakeMinWords: 3,     // palavras iniciais parecidas para contar como retake
   retakeSimilarity: 0.6,
+  // limites ajustáveis pelo "aprender" (correções do usuário); estes são os padrões
+  restartMinWords: 3,    // palavras iguais para achar um recomeço no meio da frase
+  falseStartMaxWords: 5, // tamanho máximo de um começo falso
+  retakeRatio: 0.75,     // fração do começo que precisa bater (retake perto)
+  longRetakeRatio: 0.8,  // idem para bloco regravado longe
+  stutters: true,        // corta gaguejos/repetições dentro da frase (palavra a palavra)
   markerWords: ["corta"],
   fillerWords: ["hã", "ãh", "ahn", "hum", "humm", "hmm", "eh", "éé", "ah", "uh", "um"],
 };
@@ -170,9 +179,9 @@ function isRestartOf(a, b, distance, o) {
   // Frase curta (até 3 palavras): tem que ser exatamente o começo da outra.
   if (a.norm.length < o.retakeMinWords)
     return b.norm.length > a.norm.length && a.norm.every((w, q) => sameOrTruncated(w, b.norm[q]));
-  if (distance <= o.retakeWindow) return m >= (k >= 5 ? 4 : Math.max(2, k - 1)) && m / k >= 0.75;
+  if (distance <= o.retakeWindow) return m >= (k >= 5 ? 4 : Math.max(2, k - 1)) && m / k >= o.retakeRatio;
   // Longe (bloco regravado minutos depois): exige abertura bem parecida.
-  return m >= 5 && m / k >= 0.8;
+  return m >= 5 && m / k >= o.longRetakeRatio;
 }
 
 // Lista intencional: "Nada de produtivo... Nada de útil..." (só a última palavra muda).
@@ -198,7 +207,7 @@ function markCuts(phrasesIn, opts = {}) {
     for (let i = 0; i < phrases.length; i++) {
       const a = phrases[i], b = phrases[i + 1];
       if (b && !a.isMarker && !b.isMarker && b.start - a.end < 4) {
-        let p = findRestart(a.norm, b.norm, 3);
+        let p = findRestart(a.norm, b.norm, o.restartMinWords);
         if (p <= 0 && a.abandoned) p = findRestart(a.norm, b.norm, 2);
         const parts = p > 0 ? splitPhrase(a, p) : null;
         if (parts) {
@@ -220,6 +229,9 @@ function markCuts(phrasesIn, opts = {}) {
     }
     phrases = renumber(out);
   }
+
+  // Roteiro (se houver): quanto cada frase bate com ele; marca "fora do roteiro" (só marca).
+  if (o.roteiro) roteiro.annotate(phrases, o.roteiro, o);
 
   // b) Marcador ("corta"): sai junto com a frase anterior.
   phrases.forEach((p, i) => {
@@ -254,6 +266,11 @@ function markCuts(phrasesIn, opts = {}) {
       if (isParallel(a, b)) continue;
       if (isRestartOf(a, b, distance, o)) first = i; // continua procurando a versão mais antiga
     }
+    if (first >= 0 && first === j - 1 && o.roteiro && closerToScript(phrases[first], b)) {
+      // a tentativa anterior é a do roteiro e a nova fugiu dele: fica a anterior
+      cutP(b, "retake (mais longe do roteiro)", { retakeOf: phrases[first].id });
+      continue;
+    }
     if (first >= 0) {
       const a = phrases[first];
       const distance = b.start - a.end;
@@ -266,7 +283,7 @@ function markCuts(phrasesIn, opts = {}) {
   // e) Começos falsos: frase interrompida curta cujas palavras reaparecem logo depois.
   for (let i = 0; i < phrases.length; i++) {
     const a = phrases[i];
-    if (!a.keep || !a.abandoned || a.norm.length > 5) continue;
+    if (!a.keep || !a.abandoned || a.norm.length > o.falseStartMaxWords) continue;
     const next = phrases.slice(i + 1, i + 3).filter((p) => !p.isMarker);
     if (!next.length || next[0].start - a.end > 5) continue;
     if (isParallel(a, next[0])) continue;
@@ -303,11 +320,50 @@ function markCuts(phrasesIn, opts = {}) {
       p.reason = null;
     }
   }
+
+  // i) Gaguejos e repetições dentro das frases que ficam (corte palavra a palavra).
+  if (o.stutters) applyStutters(phrases, o);
   return phrases;
+}
+
+function applyStutters(phrases, o) {
+  for (const p of phrases) {
+    delete p.wordCuts; delete p.cutSpans;
+    if (!p.keep || p.isMarker || !p.words || p.words.length < 2) continue;
+    const { ranges, kinds } = rep.findStutters(p.words, o);
+    if (!ranges.length) continue;
+    p.wordCuts = ranges;
+    p.cutSpans = rep.cutSpans(p.words, ranges);
+    p.wordCutKinds = kinds.map((x) => x.kind);
+  }
+}
+
+// Entre duas tentativas seguidas, a anterior só ganha se for claramente a do
+// roteiro (quase idêntica) e a nova tiver fugido dele. Na dúvida, fica a última.
+function closerToScript(a, b) {
+  if (!a.script || !b.script || a.abandoned) return false;
+  if (a.norm.length < 0.6 * b.norm.length) return false;
+  return a.script.score >= 0.9 && b.script.score < 0.6;
 }
 
 function fmt(s) {
   return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+}
+
+// Pedaços de uma frase que ficam, descontando os cortes palavra a palavra.
+// Cada pedaço: { s, e, cutBefore, cutAfter } (cutX = encosta num gaguejo cortado).
+function phrasePieces(p) {
+  const spans = (p.cutSpans || []).filter((c) => c[1] > c[0]).sort((a, b) => a[0] - b[0]);
+  if (!spans.length) return [{ s: p.start, e: p.end, cutBefore: false, cutAfter: false }];
+  const out = [];
+  let t = p.start, cb = false;
+  for (const [a, b] of spans) {
+    if (a > t + 1e-6) out.push({ s: t, e: a, cutBefore: cb, cutAfter: true });
+    t = Math.max(t, b);
+    cb = true;
+  }
+  if (p.end > t + 1e-6) out.push({ s: t, e: p.end, cutBefore: cb, cutAfter: false });
+  return out;
 }
 
 // 3) Frases mantidas -> segmentos [start, end] com respiros.
@@ -316,24 +372,30 @@ function keepSegments(phrases, opts = {}) {
   const segs = [];
   phrases.forEach((p, idx) => {
     if (!p.keep) return;
-    let s = p.start - o.padIn;
-    let e = p.end + o.padOut;
     const prevAny = phrases[idx - 1];
     const nextAny = phrases[idx + 1];
-    if (prevAny && !prevAny.keep) s = Math.max(s, (prevAny.end + p.start) / 2);
-    if (nextAny && !nextAny.keep) e = Math.min(e, (p.end + nextAny.start) / 2);
-    if (prevAny && prevAny.keep) s = Math.max(s, prevAny.end);
-    s = Math.max(0, s);
-    if (o.mediaDuration) e = Math.min(e, o.mediaDuration);
-    if (e > s) segs.push({ start: s, end: e, phrases: [p.id] });
+    const pieces = phrasePieces(p);
+    pieces.forEach((pc, k) => {
+      // dentro da frase, colado no gaguejo cortado: sem respiro (o corte é exato)
+      let s = pc.cutBefore ? pc.s : pc.s - o.padIn;
+      let e = pc.cutAfter ? pc.e : pc.e + o.padOut;
+      if (k === 0) {
+        if (prevAny && !prevAny.keep) s = Math.max(s, (prevAny.end + p.start) / 2);
+        if (prevAny && prevAny.keep) s = Math.max(s, prevAny.end);
+      }
+      if (k === pieces.length - 1 && nextAny && !nextAny.keep) e = Math.min(e, (p.end + nextAny.start) / 2);
+      s = Math.max(0, s);
+      if (o.mediaDuration) e = Math.min(e, o.mediaDuration);
+      if (e > s) segs.push({ start: s, end: e, phrases: [p.id], cutBefore: pc.cutBefore });
+    });
   });
   const merged = [];
   for (const sg of segs) {
     const last = merged[merged.length - 1];
-    if (last && sg.start - last.end <= o.mergeGap) {
+    if (last && !sg.cutBefore && sg.start - last.end <= o.mergeGap) {
       last.end = Math.max(last.end, sg.end);
-      last.phrases.push(...sg.phrases);
-    } else merged.push({ ...sg, phrases: [...sg.phrases] });
+      for (const id of sg.phrases) if (!last.phrases.includes(id)) last.phrases.push(id);
+    } else merged.push({ start: sg.start, end: sg.end, phrases: [...sg.phrases] });
   }
   return merged;
 }
@@ -356,5 +418,5 @@ function summarize(phrases, segments, mediaDuration) {
 }
 
 module.exports = {
-  DEFAULTS, normalizeWord, buildPhrases, markCuts, keepSegments, analyze, summarize, prefixSimilarity, same,
+  DEFAULTS, normalizeWord, buildPhrases, markCuts, keepSegments, phrasePieces, analyze, summarize, prefixSimilarity, same,
 };

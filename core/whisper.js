@@ -86,10 +86,10 @@ class Whisper {
     return file;
   }
 
-  run(exe, model, wav16k, outBase, onProgress) {
+  run(exe, model, wav16k, outBase, onProgress, prompt) {
     return new Promise((resolve, reject) => {
       const threads = Math.max(2, Math.min(8, require("os").cpus().length - 1));
-      const args = ["-m", model, "-f", wav16k, "-l", "pt", "-ml", "1", "-sow", "-mc", "0", "-oj", "-of", outBase, "-pp", "-t", String(threads)];
+      const args = whisperArgs({ model, wav16k, outBase, threads, prompt });
       const p = spawn(exe, args, { cwd: path.dirname(exe), windowsHide: true });
       let log = "";
       const onData = (d) => {
@@ -110,20 +110,31 @@ class Whisper {
   }
 
   // Transcreve e devolve palavras [{text,start,end}].
-  async transcribe(wav16k, outBase, { model = "large-v3-turbo", onProgress } = {}) {
+  // prompt: termos do vocabulário pessoal (opcional; ver vocab.js).
+  async transcribe(wav16k, outBase, { model = "large-v3-turbo", onProgress, prompt } = {}) {
     const modelFile = await this.ensureModel(model, onProgress);
     let exe = await this.ensureEngine("cuda", onProgress);
     let res;
     try {
-      res = await this.run(exe, modelFile, wav16k, outBase, onProgress);
+      res = await this.run(exe, modelFile, wav16k, outBase, onProgress, prompt);
     } catch (e) {
       this.log("Não rodou na placa de vídeo (" + e.message.slice(0, 160) + "). Tentando pela CPU...");
       exe = await this.ensureEngine("cpu", onProgress);
-      res = await this.run(exe, modelFile, wav16k, outBase, onProgress);
+      res = await this.run(exe, modelFile, wav16k, outBase, onProgress, prompt);
     }
     this.log(res.gpu ? "Transcrição feita na placa de vídeo." : "Transcrição feita pela CPU.");
     return parseWhisperJson(JSON.parse(fs.readFileSync(res.json, "utf8")));
   }
+}
+
+// Argumentos do whisper-cli. Sem prompt: -mc 0 (não se guia pelo texto anterior,
+// o que evita laços e "limpeza" de retakes). Com prompt: o whisper.cpp 1.7.6 só
+// usa o --prompt se --max-context > 0, então abre um contexto pequeno.
+const PROMPT_CONTEXT = 48;
+function whisperArgs({ model, wav16k, outBase, threads, prompt }) {
+  const p = String(prompt || "").replace(/\s+/g, " ").trim();
+  return ["-m", model, "-f", wav16k, "-l", "pt", "-ml", "1", "-sow", "-mc", p ? String(PROMPT_CONTEXT) : "0",
+    ...(p ? ["--prompt", p] : []), "-oj", "-of", outBase, "-pp", "-t", String(threads)];
 }
 
 // Saída do whisper-cli -oj com -ml 1 -sow: um segmento por palavra.
@@ -166,4 +177,4 @@ function dropHallucinations(words, env, thresholdDb) {
   });
 }
 
-module.exports = { Whisper, parseWhisperJson, dropHallucinations, download, MODELS, ENGINES };
+module.exports = { Whisper, whisperArgs, parseWhisperJson, dropHallucinations, download, MODELS, ENGINES };

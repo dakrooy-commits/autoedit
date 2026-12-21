@@ -11,6 +11,11 @@ const { Whisper } = core("whisper.js");
 const { parseSubtitles, mapWordsToSequence } = core("transcript.js");
 const captions = core("captions.js");
 const publish = core("publish.js");
+const vocab = core("vocab.js");
+const aprender = core("aprender.js");
+const roteiro = core("roteiro.js");
+const autoDir = () => path.join(S.paths.documents, "AutoEdit"); // vocabulário, correções e ajustes
+const fixWords = (ws) => { try { return vocab.applyReplacements(ws, vocab.load(autoDir())); } catch (_) { return ws; } };
 
 const $ = (id) => document.getElementById(id);
 const S = { paths: null, bridge: { connected: false }, v: null, step: 0, busy: false, onlyCut: false, env: null };
@@ -366,13 +371,14 @@ async function runEntender() {
     log(`Legenda encontrada: ${baseName(srt)}.`);
   } else {
     const w = new Whisper(path.join(S.paths.userData, "whisper"), log);
+    const voc = vocab.load(autoDir());
     words = await w.transcribe(r.voice16k, path.join(v.dir, "cache", "whisper"), {
-      model: pref.get("whisperModel", "large-v3-turbo"),
+      model: pref.get("whisperModel", "large-v3-turbo"), prompt: voc.dicaWhisper ? vocab.promptText(voc) : "",
       onProgress: (f, what) => progress(0.2 + f * 0.8, what === "transcrição" ? "Transcrevendo" : `Baixando o ${what} (só na 1ª vez)`),
     });
     v.wordsSource = "Whisper";
   }
-  const clean = pl.cleanWords(words, env, v.settings);
+  const clean = fixWords(pl.cleanWords(words, env, v.settings));
   if (clean.length < words.length) log(`${words.length - clean.length} palavra(s) inventada(s) no silêncio removida(s).`);
   v.words = clean;
   v.done.decupar = v.done.montagem = v.done.legendas = v.done.publicacao = false;
@@ -382,8 +388,9 @@ async function runEntender() {
 // ---------- 2. Decupar
 function decOpts() {
   const s = S.v.settings;
-  return { gapSplit: s.gapSplit, padIn: s.padIn, padOut: s.padOut, retakeMinWords: s.detectRetakes ? 3 : 999,
-    markerWords: String(s.markerWords || "").split(",").map((x) => x.trim()).filter(Boolean) };
+  return { ...aprender.loadAjustes(autoDir()), gapSplit: s.gapSplit, padIn: s.padIn, padOut: s.padOut, retakeMinWords: s.detectRetakes ? 3 : 999,
+    markerWords: String(s.markerWords || "").split(",").map((x) => x.trim()).filter(Boolean),
+    roteiro: roteiro.load(S.v.dir) };
 }
 function segments() {
   const v = S.v;
@@ -420,18 +427,45 @@ function bodyDecupar(b) {
     if (S.onlyCut && p.keep) continue;
     const row = document.createElement("div");
     row.className = "ph" + (p.keep ? "" : " cut");
-    row.innerHTML = `<input type="checkbox" ${p.keep ? "checked" : ""}><span class="tm">${fmt(p.start)}</span><span class="tx">${esc(p.text)}</span>${p.reason ? `<span class="tag" title="${esc(p.reason)}">${esc(p.reason)}</span>` : ""}`;
+    row.innerHTML = `<input type="checkbox" ${p.keep ? "checked" : ""}><span class="tm">${fmt(p.start)}</span><span class="tx">${phraseHtml(p)}</span>${p.offScript ? `<span class="tag fora" title="Não bate com o roteiro.txt. Não foi cortada: você decide.">fora do roteiro</span>` : ""}${p.reason ? `<span class="tag" title="${esc(p.reason)}">${esc(p.reason)}</span>` : ""}`;
     row.querySelector("input").onchange = (e) => {
+      logCorrection(p, e.target.checked);
       p.keep = e.target.checked; p.reason = p.keep ? null : p.reason || "manual";
       v.done.montagem = v.done.legendas = v.done.publicacao = false;
       saveVideo(); renderEdit();
     };
     const go = () => seekPremiere(p.start);
     row.querySelector(".tm").onclick = go;
-    row.querySelector(".tx").onclick = go;
+    row.querySelector(".tx").onclick = (e) => {
+      // clicar num gaguejo riscado devolve a frase inteira (sem corte palavra a palavra)
+      if (e.target.tagName === "S" && p.cutSpans) { restoreStutters(p); return; }
+      go();
+    };
     box.append(row);
   }
   b.append(box);
+}
+// texto com os gaguejos cortados riscados
+function phraseHtml(p) {
+  if (!p.wordCuts || !p.wordCuts.length) return esc(p.text);
+  const toks = p.text.split(" ");
+  const out = new Set();
+  for (const [a, b] of p.wordCuts) for (let i = a; i <= b; i++) out.add(i);
+  return toks.map((t, i) => (out.has(i) ? `<s title="Gaguejo/repetição: sai. Clique para manter.">${esc(t)}</s>` : esc(t))).join(" ");
+}
+function logCorrection(p, userKeep, part = "frase") {
+  try {
+    const v = S.v, i = v.phrases.indexOf(p);
+    const autoKeep = part === "frase" ? (p.autoKeep ?? p.keep) : false;
+    const rule = part === "frase" ? (autoKeep ? "mantida" : p.autoReason || p.reason) : (p.wordCutKinds || ["repetição"])[0];
+    aprender.record(autoDir(), aprender.makeRecord(v.phrases, i, { video: path.basename(v.dir), userKeep, rule, autoKeep, part }));
+  } catch (e) { log("Não consegui registrar a correção: " + e.message); }
+}
+function restoreStutters(p) {
+  logCorrection(p, true, "gaguejo");
+  delete p.wordCuts; delete p.cutSpans; delete p.wordCutKinds;
+  S.v.done.montagem = S.v.done.legendas = S.v.done.publicacao = false;
+  saveVideo(); renderEdit();
 }
 async function seekPremiere(t) {
   if (!S.bridge.connected || S.v.source !== "premiere") { log("Para ouvir, abra a sequência original no Premiere."); return; }
@@ -442,7 +476,11 @@ async function runDecupar() {
   const v = S.v;
   if (!v.words) throw new Error("Faça a etapa 1 (Entender o vídeo) primeiro.");
   progress(0.3, "Decupando");
-  const phrases = pl.analyzePhrases(v.words, decOpts());
+  const aj = aprender.relearn(autoDir());
+  if (aj.motivos.length) log("Aprendido com suas correções: " + aj.motivos.join("; "));
+  const opts = decOpts();
+  if (opts.roteiro) log(`Roteiro encontrado (${opts.roteiro.lines.length} linhas): frases fora dele ganham uma etiqueta.`);
+  const phrases = pl.analyzePhrases(v.words, opts);
   log(`Regras: ${phrases.filter((p) => !p.keep).length} de ${phrases.length} frases saem.`);
   const key = pref.get("apiKey", "");
   if (v.settings.useAI && key) {
@@ -453,7 +491,12 @@ async function runDecupar() {
       log(`IA: ${phrases.filter((p) => !p.keep).length} frases saem (${ch} decisões mudaram).`);
     } catch (e) { log("IA falhou, ficando com as regras: " + e.message); }
   }
-  v.phrases = phrases.map((p) => ({ id: p.id, start: p.start, end: p.end, text: p.text, keep: p.keep, reason: p.reason, isMarker: p.isMarker }));
+  v.phrases = phrases.map((p) => ({ id: p.id, start: p.start, end: p.end, text: p.text, keep: p.keep, reason: p.reason, isMarker: p.isMarker,
+    autoKeep: p.keep, autoReason: p.reason, ...(p.keep && p.cutSpans ? { wordCuts: p.wordCuts, cutSpans: p.cutSpans, wordCutKinds: p.wordCutKinds } : {}),
+    ...(p.offScript ? { offScript: true } : {}), ...(p.script ? { script: p.script } : {}) }));
+  try { aprender.record(autoDir(), aprender.summaryRecord(v.phrases, path.basename(v.dir))); } catch (_) {}
+  const nStut = v.phrases.filter((p) => p.keep && p.wordCuts).length;
+  if (nStut) log(`Gaguejos/repetições cortados dentro de ${nStut} frase(s).`);
   v.done.montagem = v.done.legendas = v.done.publicacao = false;
 }
 
@@ -528,7 +571,7 @@ function bodyLegendas(b) {
 async function runLegendas() {
   const v = S.v, s = v.settings;
   if (!v.montage) throw new Error("Faça a etapa 3 (Montagem) primeiro.");
-  const lines = captions.buildCaptions(v.words, voiceClips(), { maxChars: s.capMaxChars, upper: s.capUpper, stripEllipsis: s.capStripEllipsis });
+  const lines = captions.buildCaptions(fixWords(v.words), voiceClips(), { maxChars: s.capMaxChars, upper: s.capUpper, stripEllipsis: s.capStripEllipsis });
   const file = path.join(v.dir, `${v.name.replace(/[^\wÀ-ú\- ]+/g, "")} - legendas.srt`);
   fs.writeFileSync(file, captions.toSrt(lines), "utf8");
   v.captionsFile = file; v.captionsCount = lines.length;
@@ -556,12 +599,36 @@ async function runPublicacao() {
   if (!key) throw new Error("Coloque a chave da API do Claude em Ajustes.");
   if (!v.montage) throw new Error("Faça a etapa 3 (Montagem) primeiro.");
   progress(0.5, "Gerando capítulos, títulos e descrição");
-  v.publish = await publish.generate(v.words, voiceClips(), key, { model: pref.get("aiModel", "claude-sonnet-5-5") });
+  v.publish = await publish.generate(fixWords(v.words), voiceClips(), key, { model: pref.get("aiModel", "claude-sonnet-5-5") });
   log(`Publicação: ${v.publish.capitulos.length} capítulos, ${v.publish.titulos.length} títulos.`);
 }
 
 // ---------------------------------------------------------------- AJUSTES
+// ---------- Vocabulário pessoal (Ajustes)
+function renderVocab() {
+  let card = $("vocabCard");
+  if (!card) {
+    card = document.createElement("div");
+    card.id = "vocabCard"; card.className = "card form";
+    $("pSettings").append(card);
+  }
+  const v = vocab.load(autoDir());
+  const save = (nv) => { vocab.save(autoDir(), nv); renderVocab(); };
+  card.innerHTML = `<h3>Vocabulário pessoal</h3><p class="muted">Palavras do canal e como o Whisper costuma errar. As trocas valem na lista do Decupar (ao analisar de novo), nas legendas e na publicação.</p>
+    <div class="vocab-list" id="vTermos"></div><div class="vocab-add"><input type="text" id="vTermo" placeholder="novo termo (ex.: CS2)"><button class="btn sm" id="vTermoAdd">Adicionar</button></div>
+    <h3>Trocas</h3><div class="vocab-list" id="vTrocas"></div>
+    <div class="vocab-add"><input type="text" id="vDe" placeholder="o Whisper escreve (ex.: Dacrói)"><input type="text" id="vPara" placeholder="trocar por (ex.: dakrooy)"><button class="btn sm" id="vTrocaAdd">Adicionar</button></div>
+    <div class="opt"><div class="txt">Mandar os termos para o Whisper como dica<div class="sub">Experimental: o Whisper passa a se guiar pelo texto anterior e pode "limpar" retakes.</div></div><input type="checkbox" class="toggle" id="vDica" ${v.dicaWhisper ? "checked" : ""}></div>`;
+  const chip = (label, onRemove) => { const d = document.createElement("span"); d.className = "vchip"; d.innerHTML = `${esc(label)} <button class="btn sm" title="Remover">×</button>`; d.querySelector("button").onclick = onRemove; return d; };
+  v.termos.forEach((t, i) => $("vTermos").append(chip(t, () => save({ ...v, termos: v.termos.filter((_, k) => k !== i) }))));
+  v.trocas.forEach((t, i) => $("vTrocas").append(chip(`${t.de} → ${t.para}`, () => save({ ...v, trocas: v.trocas.filter((_, k) => k !== i) }))));
+  $("vTermoAdd").onclick = () => { const t = $("vTermo").value.trim(); if (t) save({ ...v, termos: [...v.termos, t] }); };
+  $("vTrocaAdd").onclick = () => { const de = $("vDe").value.trim(), para = $("vPara").value.trim(); if (de && para) save({ ...v, trocas: [...v.trocas, { de, para }] }); };
+  $("vDica").onchange = (e) => save({ ...v, dicaWhisper: e.target.checked });
+}
+
 async function renderSettings() {
+  try { renderVocab(); } catch (e) { log("Vocabulário: " + e.message); }
   try { $("pluginPath").textContent = (await ipcRenderer.invoke("plugin:prepare")).manifest; } catch (e) { $("pluginPath").textContent = "erro: " + e.message; }
   $("g_whisperModel").value = pref.get("whisperModel", "large-v3-turbo");
   $("g_apiKey").value = pref.get("apiKey", "");

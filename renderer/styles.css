@@ -161,3 +161,12 @@ textarea { width: 100%; resize: vertical; user-select: text; }
 .howto { padding-left: 20px; line-height: 1.9; }
 .pathbox { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
 .pathbox code { flex: 1; background: #26232a; padding: 7px 10px; border-radius: 9px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+
+/* decupagem: gaguejos riscados, etiqueta fora do roteiro, vocabulário */
+.ph .tx s { color: #8d8794; text-decoration-color: var(--pink); cursor: pointer; }
+.ph .tag.fora { background: #3a3550; color: #cfc4ff; }
+.vocab-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.vchip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 10px; border-radius: 20px; background: #39353f; font-size: 13px; }
+.vchip .btn.sm { padding: 0 7px; }
+.vocab-add { display: flex; gap: 6px; margin-bottom: 8px; }
+.vocab-add input { flex: 1; }
