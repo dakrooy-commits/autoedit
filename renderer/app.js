@@ -92,13 +92,24 @@ function lastSettings() {
   // gameplay e escolhas de montagem do último vídeo viram padrão do próximo
   try { const o = JSON.parse(pref.get("lastSettings", "{}")); return o; } catch (_) { return {}; }
 }
+// grava sem corromper e aguenta o OneDrive segurando o arquivo por um instante
+function writeSafe(file, text) {
+  const tmp = file + ".tmp";
+  for (let i = 0; ; i++) {
+    try { fs.writeFileSync(tmp, text); fs.renameSync(tmp, file); return; }
+    catch (e) {
+      if (i >= 8 || !/EBUSY|EPERM|EACCES/.test(e.code || "")) throw e;
+      const t = Date.now() + 60 * (i + 1); while (Date.now() < t) {} // espera curta e tenta de novo
+    }
+  }
+}
 function saveVideo() {
   const v = S.v;
   if (!v) return;
   v.updatedAt = Date.now();
   const slim = { ...v, words: undefined };
-  fs.writeFileSync(path.join(v.dir, "estado.json"), JSON.stringify(slim));
-  if (v.words) fs.writeFileSync(path.join(v.dir, "cache", "palavras.json"), JSON.stringify(v.words));
+  writeSafe(path.join(v.dir, "estado.json"), JSON.stringify(slim));
+  if (v.words) writeSafe(path.join(v.dir, "cache", "palavras.json"), JSON.stringify(v.words));
   const keep = ["intro", "outro", "overlay", "overlayAll", "sfx", "sfxDb", "alternate", "overlap", "bgOn", "bgPath", "bgDuration", "contentOffset", "capMaxChars", "capUpper", "capStripEllipsis", "autoSrt", "detectRetakes", "useAI", "breathDb", "minPause"];
   pref.set("lastSettings", JSON.stringify(Object.fromEntries(keep.map((k) => [k, v.settings[k]]))));
   const rec = recentList().filter((r) => r.dir !== v.dir);
