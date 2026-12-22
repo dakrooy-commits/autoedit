@@ -30,6 +30,9 @@ function segmentsFromCuts(phrases, env, duration, settings = {}) {
     if (p.isMarker || !p.keep) { cuts.push([p.start, nextStart]); return; }
     for (const [a, b] of p.cutSpans || []) cuts.push([a, b >= p.end - 0.02 ? nextStart : b]);
   });
+  // O tempo das palavras do TurboScribe é estimado: leva cada borda de corte para o ponto mais
+  // silencioso perto dela, para nunca cortar no meio de uma palavra.
+  if (env && settings.snapCuts !== false) for (const c of cuts) { c[0] = snapToQuiet(c[0], env); c[1] = snapToQuiet(c[1], env); }
   cuts.sort((x, y) => x[0] - y[0]);
   const keep = [];
   let t = 0;
@@ -43,6 +46,18 @@ function segmentsFromCuts(phrases, env, duration, settings = {}) {
   const speech = refine.speechIntervals([{ path: "voz", start: 0, end: duration, in: 0 }], new Map([["voz", env]]), { breathDb: settings.breathDb || 20 });
   const segs = refine.refineSegments(keep, speech, { minPause: settings.minPause || 0.3, breathDb: settings.breathDb || 20 });
   return settings.dropBlips === false ? segs : dropBlips(segs, settings.blipMax || 0.45);
+}
+
+function snapToQuiet(t, env, radius = 0.45) {
+  const hop = env.hop, db = env.db;
+  const i0 = Math.max(0, Math.floor((t - radius) / hop)), i1 = Math.min(db.length - 1, Math.ceil((t + radius) / hop));
+  if (i1 <= i0) return t;
+  let min = Infinity;
+  for (let i = i0; i <= i1; i++) if (db[i] < min) min = db[i];
+  // entre os pontos quase tão silenciosos quanto o mínimo, o mais perto do tempo original
+  let best = t, bestD = Infinity;
+  for (let i = i0; i <= i1; i++) if (db[i] <= min + 3) { const d = Math.abs(i * hop - t); if (d < bestD) { bestD = d; best = i * hop; } }
+  return best;
 }
 
 // Pedacinho solto de fala (< ~0,45 s) com pausa dos dois lados: quase sempre é gaguejo ou começo
@@ -83,4 +98,4 @@ function peaks(env, step = 2) {
   return { data: Array.from(out, (v) => Math.round(v * 100) / 100), hop: env.hop * step };
 }
 
-module.exports = { loadEnvelope, cleanWords, analyzePhrases, segmentsFor, segmentsFromCuts, dropBlips, peaks };
+module.exports = { loadEnvelope, cleanWords, analyzePhrases, segmentsFor, segmentsFromCuts, dropBlips, snapToQuiet, peaks };

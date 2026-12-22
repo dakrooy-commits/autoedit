@@ -20,7 +20,7 @@ module.exports = async (S, api, log) => {
     for (let i = 0; i < 40 && !(S.bridge.connected && S.bridge.info && S.bridge.info.sequence); i++) await wait(250);
     ok(S.bridge.connected, "Premiere conectado");
     ok(await until(() => fs.existsSync(path.join(DIR, "autoedit.json"))), "autoedit.json criado ao abrir");
-    ok(autoedit().app === "autoedit" && /^3\.1\.\d+$/.test(autoedit().version) && !!autoedit().exe, "autoedit.json com versão 3.1.0 e exe");
+    ok(autoedit().app === "autoedit" && /^3\.\d+\.\d+$/.test(autoedit().version) && !!autoedit().exe, "autoedit.json com versão 3.1.0 e exe");
 
     // o Estúdio publica os posts
     const ROTEIRO = "Na época da escola eu contava os dias pras férias chegarem.\nHoje eu faço diferente.";

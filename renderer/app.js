@@ -117,7 +117,20 @@ function saveVideo() {
   pref.set("recent", JSON.stringify(rec.slice(0, 12)));
   Ponte.salvou(); // progresso para o Estúdio (renderer/ponte.js)
 }
-function recentList() { try { return JSON.parse(pref.get("recent", "[]")).filter((r) => fs.existsSync(path.join(r.dir, "estado.json"))); } catch (_) { return []; } }
+function recentList() {
+  let rec = [];
+  try { rec = JSON.parse(pref.get("recent", "[]")); } catch (_) {}
+  // também os projetos que estão na pasta e saíram da lista (antes só apareciam os 12 últimos)
+  try {
+    const base = autoDir();
+    for (const d of fs.readdirSync(base)) {
+      const dir = path.join(base, d), f = path.join(dir, "estado.json");
+      if (rec.some((r) => r.dir === dir) || !fs.existsSync(f)) continue;
+      try { const v = JSON.parse(fs.readFileSync(f, "utf8")); rec.push({ dir, name: v.name || d, seq: v.seq && v.seq.name, updatedAt: v.updatedAt || fs.statSync(f).mtimeMs, done: STEP_KEYS.filter((k) => v.done && v.done[k]).length }); } catch (_) {}
+    }
+  } catch (_) {}
+  return rec.filter((r) => fs.existsSync(path.join(r.dir, "estado.json"))).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+}
 function loadVideo(dir) {
   const v = JSON.parse(fs.readFileSync(path.join(dir, "estado.json"), "utf8"));
   v.settings = { ...DEFAULTS, ...v.settings };
@@ -201,11 +214,26 @@ function renderHome() {
   for (const r of rec) {
     const el = document.createElement("div");
     el.className = "item";
-    el.innerHTML = `<div class="thumb">${ic("doc")}</div><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">${r.seq ? "Sequência · " + esc(r.seq) + " · " : ""}${r.done} de 5 etapas · ${new Date(r.updatedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</div></div>${ic("chev")}`;
+    el.innerHTML = `<div class="thumb">${ic("doc")}</div><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">${r.seq ? "Sequência · " + esc(r.seq) + " · " : ""}${r.done} de 5 etapas · ${new Date(r.updatedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</div></div><button class="btn sm del" title="Excluir este projeto" aria-label="Excluir ${esc(r.name)}">Excluir</button>${ic("chev")}`;
     el.onclick = () => { loadVideo(r.dir); S.step = Math.min(4, r.done); showPage("pEdit"); };
+    el.querySelector(".del").onclick = (e) => { e.stopPropagation(); excluirProjeto(r); };
     box.append(el);
   }
   Ponte.renderHome(); // posts do Estúdio (renderer/ponte.js)
+}
+
+// Excluir projeto: a pasta vai pra Lixeira do Windows (dá pra recuperar) e sai da lista.
+async function excluirProjeto(r) {
+  if (S.busy) { alertLog("Espere a etapa que está rodando terminar."); return; }
+  const sim = window.__fluxo && window.__fluxo.autoConfirm != null ? window.__fluxo.autoConfirm
+    : await require("electron").ipcRenderer.invoke("dialog:confirm", `Excluir o projeto "${r.name}"?\n\nA pasta dele vai para a Lixeira. As sequências no Premiere não são mexidas.`);
+  if (!sim) return;
+  try { if (fs.existsSync(r.dir)) await require("electron").shell.trashItem(r.dir); }
+  catch (e) { alertLog("Não consegui mandar pra Lixeira: " + e.message + ". Feche o que estiver usando a pasta e tente de novo."); return; }
+  pref.set("recent", JSON.stringify(recentList().filter((x) => x.dir !== r.dir)));
+  if (S.v && S.v.dir === r.dir) S.v = null;
+  log(`Projeto "${r.name}" foi pra Lixeira.`);
+  renderHome();
 }
 
 async function startFromPremiere() {
@@ -339,20 +367,12 @@ $("btnRunAll").onclick = async () => {
 // ---------- 1. Entender
 function bodyEntender(b) {
   const v = S.v;
-  opt(b, "toggle", "autoSrt", "Usar a legenda do TurboScribe se houver um .srt na pasta do áudio", "Senão, transcreve com o Whisper na sua placa de vídeo (grátis).");
+  Transcrever.body(b); // TurboScribe (exportar voz → importar .srt) ou Whisper
   adv(b, (d) => {
-    const row = document.createElement("div");
-    row.className = "opt";
-    row.innerHTML = `<div class="txt">Usar um .srt específico<div class="sub">Exportado do TurboScribe para este áudio.</div></div><button class="btn sm">Escolher .srt</button>`;
-    row.querySelector("button").onclick = async () => {
-      const [f] = await openFiles([{ name: "Legenda", extensions: ["srt", "vtt"] }]);
-      if (f) { v.srtPath = f; saveVideo(); runStep(0); }
-    };
-    d.append(row);
     const r2 = document.createElement("div");
     r2.className = "opt";
     r2.innerHTML = `<div class="txt">Transcrever de novo<div class="sub">Descarta a transcrição atual.</div></div><button class="btn sm">Refazer</button>`;
-    r2.querySelector("button").onclick = () => { v.words = null; v.done.entender = false; v.srtPath = null; saveVideo(); runStep(0); };
+    r2.querySelector("button").onclick = () => { v.words = null; v.done.entender = false; v.srtPath = null; v.srtVoz = null; saveVideo(); renderEdit(); };
     d.append(r2);
   });
   if (v.words) result(b, `<b>${fmt(v.voice.duration)}</b> de áudio · <b>${v.words.length}</b> palavras · fonte: <b>${esc(v.wordsSource || "—")}</b>`);
@@ -378,16 +398,24 @@ function findSrt(v) {
 
 async function runEntender() {
   const v = S.v;
-  if (v.source === "premiere" && S.bridge.connected) {
-    try { const seq = await bridge("getActiveSequence", {}, 30000); if (seq.name === v.seq.name) v.seq = seq; } catch (_) {}
-  }
-  progress(0.02, "Juntando a voz da sequência");
-  const r = await media.renderVoiceTrack(v.seq.voice, path.join(v.dir, "cache"), (f) => progress(f * 0.2, "Juntando a voz da sequência"));
-  v.voice = r; S.env = null;
+  await Transcrever.garantirVoz(v); // relê a sequência e junta a voz de novo se a timeline mudou (renderer/transcrever.js)
+  const r = v.voice;
   const env = envelope();
   let words = null;
-  const srt = findSrt(v);
-  if (srt) {
+  let srt = null;
+  if (Transcrever.fonte() === "turboscribe") {
+    const raw = Transcrever.palavrasDoSrt(v);
+    if (!raw) {
+      if (!v.vozExport || v.vozExport.sig !== v.voiceSig) await Transcrever.exportarVoz();
+      log("Agora transcreva o mp3 da voz no TurboScribe e importe o .srt dele (passo 2).");
+      return "pendente";
+    }
+    words = raw;
+    v.wordsSource = "TurboScribe (" + baseName(v.srtVoz.path) + ")";
+    log(`Legenda da voz exportada: ${baseName(v.srtVoz.path)} · ${raw.length} palavras.`);
+  } else if (v.settings.fonte !== "whisper") srt = findSrt(v); // vídeos antigos (antes da 3.3)
+  if (words) { /* já veio da voz exportada */ }
+  else if (srt) {
     const raw = parseSubtitles(fs.readFileSync(srt, "utf8"));
     // a legenda é de UM arquivo: leva para o tempo da sequência
     const files = [...new Set(v.seq.voice.map((i) => i.path))];
@@ -424,6 +452,8 @@ async function runEntender() {
   const clean = fixWords(pl.cleanWords(words, env, v.settings));
   if (clean.length < words.length) log(`${words.length - clean.length} palavra(s) inventada(s) no silêncio removida(s).`);
   v.words = clean;
+  v.sync = Transcrever.conferir(clean, env);
+  if (v.sync && !v.sync.ok) log(`⚠ O texto não bate com o áudio: ${v.sync.noSilencio}% das palavras caem em silêncio. Confira antes de decupar.`);
   v.done.decupar = v.done.montagem = v.done.legendas = v.done.publicacao = false;
   log(`Entendido: ${clean.length} palavras (${v.wordsSource}).`);
 }
@@ -725,7 +755,7 @@ ipcRenderer.on("app:before-close", () => { try { saveVideo(); } catch (_) {} ipc
   log(`AutoEdit ${S.paths.version} pronto.`);
   await Ponte.init(); // Estúdio do canal (renderer/ponte.js)
   window.__S = S;
-  window.__api = { showPage, runStep, startFromPremiere, startFromFiles, loadVideo, renderEdit, seekPremiere, saveVideo, segments };
+  window.__api = { showPage, runStep, startFromPremiere, startFromFiles, loadVideo, renderEdit, seekPremiere, saveVideo, segments, excluirProjeto, renderHome };
   if (process.env.AUTOEDIT_SELFTEST) {
     try { await require(process.env.AUTOEDIT_SELFTEST)(S, window.__api, log); }
     catch (e) { log("AUTOTESTE FALHOU: " + e.stack); }

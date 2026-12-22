@@ -14,10 +14,10 @@ export FAKE_PLUGIN_DIR="$P"
 # áudios na pasta vigiada
 ffmpeg -v error -f lavfi -i sine=frequency=440:duration=8 -af "volume='if(lt(mod(t,1),0.7),4,0.01)':eval=frame" -ac 1 "$HOME/gravacoes/take 1.wav"
 ffmpeg -v error -f lavfi -i sine=frequency=660:duration=6 -af "volume='if(lt(mod(t,1),0.7),4,0.01)':eval=frame" -ac 1 "$HOME/gravacoes/take 2.wav"
-# release falsa 3.2.0
-echo "MZ 3.2.0" > "$HOME/build/AutoEdit.exe"; echo asar > "$HOME/build/resources/app.asar"; echo old > "$HOME/Programas/AutoEdit/AutoEdit.exe"
-(cd "$HOME/build" && zip -qr "$HOME/AutoEdit-3.2.0-win.zip" .)
-node test/mock_github.js "$HOME/AutoEdit-3.2.0-win.zip" 3.2.0 "$HOME/gh.port" & GH=$!
+# release falsa 9.0.0
+echo "MZ 9.0.0" > "$HOME/build/AutoEdit.exe"; echo asar > "$HOME/build/resources/app.asar"; echo old > "$HOME/Programas/AutoEdit/AutoEdit.exe"
+(cd "$HOME/build" && zip -qr "$HOME/AutoEdit-9.0.0-win.zip" .)
+node test/mock_github.js "$HOME/AutoEdit-9.0.0-win.zip" 9.0.0 "$HOME/gh.port" & GH=$!
 trap "kill $GH 2>/dev/null || true" EXIT
 for i in $(seq 50); do [ -s "$HOME/gh.port" ] && break; sleep 0.1; done
 export AUTOEDIT_UPDATES_API="http://127.0.0.1:$(cat $HOME/gh.port)" AUTOEDIT_NO_UPDATES= AUTOEDIT_UPDATE_DELAY=1500

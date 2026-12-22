@@ -17,7 +17,7 @@ module.exports = async (S, api, log) => {
     ok(S.bridge.info.caps && S.bridge.info.caps.moveToBin && S.bridge.info.caps.deleteSequence && S.bridge.info.caps.listSequences, "ping informa as capacidades: " + JSON.stringify(S.bridge.info.caps));
     ok(await until(() => /atualizado para 2\.1\.0/.test(document.getElementById("pvToasts").textContent)), "aviso: plugin atualizado");
 
-    // ---- botão Atualizar (GitHub falso com a 3.2.0)
+    // ---- botão Atualizar (GitHub falso com a 9.0.0)
     ok(await until(() => !document.getElementById("btnUpdate").classList.contains("hidden")), "botão Atualizar apareceu na lateral");
     document.getElementById("btnUpdate").click();
     ok(/Pasta vigiada/.test(document.querySelector("#pvModal .pv-notes").textContent), "modal com as notas da release");
@@ -25,7 +25,7 @@ module.exports = async (S, api, log) => {
     await window.__atualizar.install();
     ok(await until(() => window.__atualizar.result), "instalação respondeu");
     const r = window.__atualizar.result;
-    ok(r.ok && r.prep && r.prep.verified && fs.readFileSync(path.join(r.prep.appDir, "AutoEdit.exe"), "utf8").includes("3.2.0"), "baixou, conferiu o SHA-256 e extraiu ao lado: " + JSON.stringify(r).slice(0, 300));
+    ok(r.ok && r.prep && r.prep.verified && fs.readFileSync(path.join(r.prep.appDir, "AutoEdit.exe"), "utf8").includes("9.0.0"), "baixou, conferiu o SHA-256 e extraiu ao lado: " + JSON.stringify(r).slice(0, 300));
     document.getElementById("pvModal").remove(); window.__atualizar.installing = null;
 
     // ---- montagem 3 vezes: v1, v2 (v1 vai para versões antigas), v3 com "apagar versões antigas"

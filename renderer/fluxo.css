@@ -99,3 +99,6 @@
 .regtabs button.on { background: #fb3c79; color: #fff; }
 .regtabs button:focus-visible { outline: 2px solid #fb3c79; outline-offset: 2px; }
 .regflow { margin-bottom: 10px; }
+#recent .item .del { opacity: .55; margin-right: 6px; background: transparent; color: #cfc9d6; border: 1px solid #4a4550; }
+#recent .item:hover .del, #recent .item .del:focus-visible { opacity: 1; }
+#recent .item .del:hover { background: #e83b72; color: #fff; border-color: #e83b72; }
