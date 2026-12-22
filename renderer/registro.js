@@ -7,7 +7,14 @@
   const { shell } = require("electron");
 
   const ativo = () => !!(S.v && S.v.settings && S.v.settings.decModo === "registro");
-  const linhas = () => reg.buildLines(S.v.words);
+  // linhas da transcrição + trechos de fala que ficaram sem texto (medidos no áudio)
+  function linhas() {
+    const v = S.v, env = envelope();
+    if (!env) return reg.buildLines(v.words);
+    const thr = env.voiceDb - 20, hop = env.hop, db = env.db;
+    const speechIn = (a, b) => { let n = 0; for (let i = Math.max(0, Math.floor(a / hop)); i < Math.min(db.length, Math.ceil(b / hop)); i++) if (db[i] >= thr) n++; return n * hop; };
+    return reg.buildLines(v.words, { speechIn, duration: v.voice && v.voice.duration });
+  }
 
   function prompt() {
     const v = S.v;

@@ -54,3 +54,18 @@ console.log("registro_test ok (" + lines.length + " linhas, " + r.resumo + ")");
   assert.deepStrictEqual(segs.map((s) => [s.start, s.end]), [[0, 5], [5.6, 5.9], [7, 30]]);
   console.log("pedacinho só sai quando o áudio é refinado (com envelope)");
 }
+{
+  // fala sem texto vira linha própria, e "tudo" nela tira só aquele trecho
+  const w = (t, a) => ({ text: t, start: a, end: a + 0.3 });
+  const words = [w("Eu", 0), w("vou", 0.35), w("contar.", 0.7), w("E", 12), w("nesse", 12.35), w("vídeo.", 12.7)];
+  const speechIn = (a, b) => (a >= 1 && b <= 12.1 ? 8 : 0); // 8 s de voz entre 1 s e 12 s
+  const ls = reg.buildLines(words, { speechIn, duration: 13 });
+  const g = ls.find((l) => l.gap);
+  assert(g && /fala sem texto: 8\.0 s/.test(g.text) && g.n === 2, JSON.stringify(ls.map((l) => l.text)));
+  assert(/fala sem texto/.test(reg.buildPrompt(ls)));
+  const r = reg.applyRegistro('```json\n{"cortes":[{"linha":2,"tudo":true}]}\n```', ls);
+  const pl = require("../core/pipeline.js");
+  const segs = pl.segmentsFromCuts(r.phrases, null, 13, {});
+  assert.deepStrictEqual(segs.map((s) => [+s.start.toFixed(2), +s.end.toFixed(2)]), [[0, 1], [12, 13]], JSON.stringify(segs));
+  console.log("linha de fala sem texto ok");
+}

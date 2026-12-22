@@ -24,6 +24,21 @@ function buildLines(words, o = {}) {
   });
   flush();
   for (const l of lines) l.text = l.words.map((w) => w.text).join(" ");
+  // Fala que a transcrição não escreveu (o TurboScribe pula muita tentativa repetida): vira uma linha
+  // própria "(fala sem texto)" para o Claude decidir se sai ou fica.
+  if (o.speechIn) {
+    const out = [];
+    const gap = (a, b) => {
+      if (b - a < (o.minGap ?? 0.9)) return;
+      const fala = o.speechIn(a, b);
+      if (fala >= (o.minFala ?? 0.6)) out.push({ words: [], start: a, end: b, gap: true, fala, text: `(fala sem texto: ${fala.toFixed(1)} s)` });
+    };
+    let t = 0;
+    for (const l of lines) { gap(t, l.start); out.push(l); t = l.end; }
+    if (o.duration) gap(t, o.duration);
+    out.forEach((l, i) => (l.n = i + 1));
+    return out;
+  }
   return lines;
 }
 
@@ -41,6 +56,7 @@ Regras:
 - Repetição de propósito (ênfase, enumeração, "eu sempre tive X, eu sempre tive Y") FICA.
 - Na dúvida, deixe ficar. Cortar fala boa é pior que deixar um errinho.
 - Não reescreva nada: você só escolhe o que sai. Silêncios e respirações o programa tira sozinho.
+- Linhas "(fala sem texto: X s)" são trechos em que EU FALEI mas a transcrição não escreveu nada. Quase sempre são tentativas repetidas que o transcritor pulou (ex.: logo depois de uma frase terminada, antes de eu repetir a mesma ideia) — aí tire com "tudo": true. Se estiver no meio de uma frase que continua normal na linha seguinte (provavelmente só umas palavras que ele comeu), deixe ficar.
 
 Responda com um resumo curto do que cortou e depois UM bloco \`\`\`json neste formato:
 \`\`\`json
@@ -102,14 +118,14 @@ function applyRegistro(text, lines) {
     const n = Number(String(c.linha ?? c.line ?? c.l ?? "").replace(/^L/i, ""));
     const l = byN.get(n);
     if (!l) { avisos.push(`Linha ${c.linha ?? "?"} não existe.`); continue; }
-    if (c.tudo === true || c.all === true || (!c.trecho && !c.texto)) { whole.add(n); continue; }
+    if (c.tudo === true || c.all === true || (!c.trecho && !c.texto) || l.gap) { whole.add(n); continue; }
     const r = locate(l.words, c.trecho || c.texto);
     if (!r) { avisos.push(`L${n}: não achei "${String(c.trecho || c.texto).slice(0, 60)}" — essa linha ficou como estava.`); continue; }
     if (!cutWords.has(n)) cutWords.set(n, new Set());
     for (let t = r[0]; t <= r[1]; t++) cutWords.get(n).add(t);
   }
   const phrases = lines.map((l) => {
-    const p = { id: l.n - 1, start: l.start, end: l.end, text: l.text, keep: true, reason: null, isMarker: false, autoKeep: true, autoReason: null, linha: l.n };
+    const p = { id: l.n - 1, start: l.start, end: l.end, text: l.text, keep: true, reason: null, isMarker: false, autoKeep: true, autoReason: null, linha: l.n, gap: !!l.gap };
     const set = cutWords.get(l.n);
     if (whole.has(l.n) || (set && set.size >= l.words.length)) { p.keep = false; p.reason = "registro do Claude"; return p; }
     if (set && set.size) {
