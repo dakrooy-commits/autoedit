@@ -58,6 +58,7 @@ Regras:
 - Não reescreva nada: você só escolhe o que sai. Silêncios e respirações o programa tira sozinho.
 - Linhas "(fala sem texto: X s)" são trechos em que EU FALEI mas a transcrição não escreveu nada. Quase sempre são tentativas repetidas que o transcritor pulou (ex.: logo depois de uma frase terminada, antes de eu repetir a mesma ideia) — aí tire com "tudo": true. Se estiver no meio de uma frase que continua normal na linha seguinte (provavelmente só umas palavras que ele comeu), deixe ficar.
 
+${ctx.licoes || ""}
 Responda com um resumo curto do que cortou e depois UM bloco \`\`\`json neste formato:
 \`\`\`json
 { "cortes": [

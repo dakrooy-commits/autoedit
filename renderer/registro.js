@@ -20,7 +20,8 @@
     const v = S.v;
     if (!v.words) throw new Error("Faça a etapa 1 (Entender o vídeo) primeiro.");
     const titulo = v.postTitle || (v.post && (v.post.title || v.post.titulo)) || v.name;
-    return reg.buildPrompt(linhas(), { titulo });
+    const licoes = core("licoes.js");
+    return reg.buildPrompt(linhas(), { titulo, licoes: licoes.promptSection(licoes.load(autoDir()).filter((l) => l.video !== v.name)) });
   }
 
   async function copiar(text, btn, ok = "Copiado!") {

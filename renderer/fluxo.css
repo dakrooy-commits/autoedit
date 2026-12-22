@@ -102,3 +102,13 @@
 #recent .item .del { opacity: .55; margin-right: 6px; background: transparent; color: #cfc9d6; border: 1px solid #4a4550; }
 #recent .item:hover .del, #recent .item .del:focus-visible { opacity: 1; }
 #recent .item .del:hover { background: #e83b72; color: #fff; border-color: #e83b72; }
+
+/* Aprender com a minha edição */
+.licoes .pnum { font-size: 16px; }
+.licoes-list { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
+.lrow { display: flex; gap: 10px; align-items: baseline; font-size: 13px; line-height: 1.45; }
+.lrow .tag { flex: none; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+.lrow.cortou .tag { background: #e83b72; color: #fff; }
+.lrow.recolocou .tag { background: #3d6b4f; color: #fff; }
+.lrow .lt { flex: none; color: #fb3c79; font: 600 12px "Plus Jakarta Sans", sans-serif; }
+.lrow .ctx { color: #8f8898; }

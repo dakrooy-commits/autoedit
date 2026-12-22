@@ -604,6 +604,7 @@ function bodyMontagem(b) {
   });
   if (v.montage) result(b, `Última montagem: sequência <b>${esc(v.montage.seqName)}</b> · ${fmt(v.montage.total)} · ${v.montage.cuts} cortes`);
   if (window.__premiere && window.__premiere.versionsCard) window.__premiere.versionsCard(b, v); // >>> premiere
+  if (window.Licoes) Licoes.card(b, v); // aprender com a edição à mão (renderer/licoes-ui.js)
 }
 async function runMontagem() {
   const v = S.v, s = v.settings;
@@ -633,7 +634,7 @@ async function runMontagem() {
   const file = path.join(v.dir, `${seqName.replace(/[^\wÀ-ú\- ]+/g, "")}.xml`);
   fs.writeFileSync(file, xml);
   const prevMontage = v.montage;
-  v.montage = { seqName, total: frames.total / fps, cuts: ranges.length, ranges, xml: file, createdAt: Date.now() };
+  v.montage = { seqName, total: frames.total / fps, cuts: ranges.length, ranges, xml: file, createdAt: Date.now(), keep: keep.map((k) => [k.start, k.end]) };
   const vctx = { bridge, bridgeState: S.bridge, deleteOld: pref.get("deleteOldVersions", "0") === "1" };
   if (!S.bridge.connected) {
     log("Premiere desconectado: importe à mão (Arquivo > Importar) " + file);
