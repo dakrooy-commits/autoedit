@@ -12,10 +12,21 @@ function loadEnvelope(wavPath) {
 
 function cleanWords(words, env, settings = {}) {
   if (!env) return words;
-  const thr = refine.threshold(env, { ...refine.REFINE_DEFAULTS, breathDb: settings.breathDb || 20 });
-  // folga: o tempo das palavras do Whisper às vezes escorrega uns décimos; e 10 dB abaixo do limiar ainda é voz baixa
-  const kept = dropHallucinations(words, env, thr - 10, 0.25);
-  // se ia sumir muita palavra, o problema é o tempo das palavras, não alucinação: não tira nada
+  // Alucinação do Whisper acontece em silêncio LONGO ("Obrigado.", "Legendas pela comunidade…").
+  // Só sai palavra que está inteira dentro de um silêncio de 1,5 s ou mais; nunca mais que 3% do total.
+  const hop = env.hop, db = env.db, thr = env.voiceDb - 25;
+  const sil = [];
+  let s0 = null;
+  for (let i = 0; i <= db.length; i++) {
+    const quiet = i < db.length && db[i] < thr;
+    if (quiet) { if (s0 == null) s0 = i; }
+    else { if (s0 != null && (i - s0) * hop >= 1.5) sil.push([s0 * hop, i * hop]); s0 = null; }
+  }
+  let k = 0;
+  const kept = words.filter((w) => {
+    while (k < sil.length && sil[k][1] < w.start) k++;
+    return !(k < sil.length && w.start >= sil[k][0] + 0.1 && w.end <= sil[k][1] - 0.1);
+  });
   if (words.length && kept.length < words.length * 0.97) return words;
   return kept;
 }

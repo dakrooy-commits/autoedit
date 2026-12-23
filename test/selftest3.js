@@ -28,7 +28,8 @@ module.exports = async (S, api, log) => {
     await window.legendasImportar(); // as legendas agora são revisadas antes de importar
     s = st();
     const srt = fs.readFileSync(s.imported.find((p) => p.endsWith(".srt")), "utf8");
-    ok(srt.includes("Na época da escola") && !srt.includes("contava os dias"), "legendas só com o que ficou");
+    const fala = srt.split(/\r?\n/).filter((l) => l && !/^\d+$/.test(l) && !/-->/.test(l)).join(" "); // legendas curtas: junta o texto
+    ok(fala.includes("Na época da escola") && !fala.includes("contava os dias"), "legendas só com o que ficou");
     window.fetch = async () => ({ ok: true, text: async () => JSON.stringify({ content: [{ type: "text", text: JSON.stringify({
       capitulos: [{ tempo: "0:00", titulo: "As férias" }, { tempo: "2:10", titulo: "Two Hours Project" }, { tempo: "5:00", titulo: "As 3 regras" }],
       titulos: ["Eu mudei minhas férias", "O desafio das 2 horas", "Parei de desperdiçar as férias"], descricao: "Neste vídeo eu conto...", tags: ["férias"] }) }] }) });

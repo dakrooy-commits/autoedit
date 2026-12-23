@@ -28,7 +28,7 @@
   const cache = () => new watch.TranscriptCache(watch.cacheDirFor(S.paths.documents));
   // mesma dica do vocabulário pessoal que o Entender manda para o Whisper (decupagem)
   const dica = () => { try { const voc = vocab.load(autoDir()); return voc.dicaWhisper ? vocab.promptText(voc) : ""; } catch (_) { return ""; } };
-  const transcriber = () => watch.makeTranscriber({ userData: S.paths.userData, log, model: pref.get("whisperModel", "large-v3-turbo"), prompt: dica() });
+  const transcriber = () => watch.makeTranscriber({ userData: S.paths.userData, log, model: pref.get("whisperModel", "large-v3-turbo"), prompt: dica(), modo: pref.get("whisperModo", "normal") });
 
   function startWatch() {
     stopWatch();

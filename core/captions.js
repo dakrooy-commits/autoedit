@@ -19,7 +19,7 @@ function wordsOnTimeline(words, clips) {
   return out.filter((w, i) => i === 0 || !(w.text === out[i - 1].text && Math.abs(w.start - out[i - 1].start) < 0.05));
 }
 
-const DEFAULTS = { maxChars: 32, maxDur: 3.2, minDur: 0.7, gap: 0.45, hold: 0.15, stripEllipsis: true, upper: false };
+const DEFAULTS = { maxChars: 32, maxWords: 0, maxDur: 3.2, minDur: 0.7, gap: 0.45, hold: 0.15, stripEllipsis: true, upper: false };
 
 function buildCaptions(words, clips, opts = {}) {
   const o = { ...DEFAULTS, ...opts };
@@ -31,7 +31,9 @@ function buildCaptions(words, clips, opts = {}) {
   const WEAK = new Set(["a", "o", "as", "os", "e", "é", "da", "do", "das", "dos", "de", "na", "no", "nas", "nos", "em", "um", "uma", "pra", "pro", "que", "se", "eu", "me", "te", "com", "por", "mais", "mas", "ou", "à", "ao"]);
   const flush = (carry = false) => {
     let moved = [];
-    while (carry && cur.length > 2 && WEAK.has(cur[cur.length - 1].text.toLowerCase())) moved.unshift(cur.pop());
+    // com poucas palavras por legenda, desce no máximo 1 palavrinha (senão sobra legenda de 1 palavra)
+    const curta = o.maxWords > 0 && o.maxWords <= 3;
+    while (carry && cur.length > 2 && (!curta || moved.length < 1) && WEAK.has(cur[cur.length - 1].text.toLowerCase())) moved.unshift(cur.pop());
     if (cur.length) caps.push(cur);
     cur = moved;
   };
@@ -39,7 +41,7 @@ function buildCaptions(words, clips, opts = {}) {
     const w = tw[i];
     const prev = cur[cur.length - 1];
     if (prev) {
-      const tooLong = len([...cur, w]) > o.maxChars;
+      const tooLong = len([...cur, w]) > o.maxChars || (o.maxWords > 0 && cur.length >= o.maxWords);
       const tooSlow = w.end - cur[0].start > o.maxDur;
       const pause = w.start - prev.end > o.gap;
       if (pause) flush();

@@ -12,9 +12,19 @@
 
   async function garantirVoz(v) {
     if (v.source === "premiere" && S.bridge.connected) {
-      try { const seq = await bridge("getActiveSequence", {}, 30000); if (seq.name === v.seq.name) v.seq = seq; } catch (_) {}
+      let seq = null;
+      try { seq = await bridge("getActiveSequence", {}, 30000); } catch (_) {}
+      if (seq && seq.name !== v.seq.name && !/ - AutoEdit( v\d+)?$/.test(seq.name)) {
+        // foi assim que um projeto antigo de 22 min "engoliu" a gravação nova de 12 min
+        throw new Error(`A sequência aberta no Premiere é "${seq.name}", mas este projeto é da "${v.seq.name}". Abra a "${v.seq.name}" no Premiere, ou clique em "+ Novo vídeo" para começar um projeto com a sequência nova.`);
+      }
+      if (seq && seq.name === v.seq.name) v.seq = seq;
     }
     const sig = assinatura(v.seq);
+    if (v.voiceSig && v.voiceSig !== sig && v.words) {
+      log("A timeline mudou desde a última transcrição (clipes, ordem ou cortes): a transcrição antiga foi descartada.");
+      v.words = null; v.phrases = []; v.done.entender = v.done.decupar = v.done.montagem = v.done.legendas = false;
+    }
     if (!v.voice || v.voiceSig !== sig || !fs.existsSync(v.voice.voice)) {
       progress(0.05, "Juntando a voz da sequência");
       v.voice = await media.renderVoiceTrack(v.seq.voice, path.join(v.dir, "cache"), (f) => progress(0.05 + f * 0.5, "Juntando a voz da sequência"));
@@ -76,7 +86,10 @@
       if (k < sil.length && m > sil[k][0] && m < sil[k][1]) dentro++;
     }
     const noSilencio = Math.round((dentro / words.length) * 1000) / 10;
-    return { noSilencio, ok: noSilencio < 6 };
+    // Texto de outro áudio / fora de ordem dá ~20%. O Whisper, com o tempo de palavra meio aproximado,
+    // fica em uns 5–10% mesmo estando certo. Então: < 12% ok, 12–16% atenção, > 16% não bate.
+    const nivel = noSilencio < 12 ? "ok" : noSilencio <= 16 ? "atencao" : "ruim";
+    return { noSilencio, nivel, ok: nivel !== "ruim" };
   }
 
   function body(b) {
@@ -114,8 +127,18 @@
         try { await importarSrt(f); renderEdit(); await runStep(0); } catch (e) { err.textContent = e.message; }
       };
     }
-    if (v.sync && !v.sync.ok && v.words) {
-      b.insertAdjacentHTML("beforeend", `<div class="capwarn">⚠ O texto não bate com o áudio: ${v.sync.noSilencio}% das palavras caem em silêncio (o normal é perto de 0%). Não decupe assim: ${fonte() === "turboscribe" ? "exporte a voz de novo, transcreva esse arquivo e importe o .srt novo." : "rode o Entender de novo."}</div>`);
+    if (fonte() === "whisper") {
+      const r = document.createElement("label");
+      r.className = "opt";
+      const antigo = pref.get("whisperModo", "normal") === "palavra";
+      r.innerHTML = `<div class="txt">Modo antigo do Whisper<div class="sub">Palavra por palavra (como até a 3.4). Erra e pula mais palavras; use só se o normal der problema.</div></div><input type="checkbox" ${antigo ? "checked" : ""}>`;
+      r.querySelector("input").onchange = (e) => { pref.set("whisperModo", e.target.checked ? "palavra" : "normal"); log(e.target.checked ? "Whisper no modo antigo (palavra por palavra)." : "Whisper no modo normal."); };
+      b.append(r);
+    }
+    if (v.sync && v.words && v.sync.nivel === "ruim") {
+      b.insertAdjacentHTML("beforeend", `<div class="capwarn">⚠ O texto não bate com o áudio: ${v.sync.noSilencio}% das palavras caem em silêncio. Parece texto de outro áudio ou em outra ordem. Não decupe assim: ${fonte() === "turboscribe" ? "exporte a voz de novo, transcreva esse arquivo e importe o .srt novo." : "rode o Entender de novo."}</div>`);
+    } else if (v.sync && v.words && v.sync.nivel === "atencao") {
+      b.insertAdjacentHTML("beforeend", `<div class="muted small">Atenção: ${v.sync.noSilencio}% das palavras caem em silêncio. Pode ser só o tempo aproximado das palavras; dá uma conferida nos cortes.</div>`);
     }
   }
 

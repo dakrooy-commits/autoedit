@@ -54,7 +54,7 @@ function exclusive(fn) {
 
 // Transcritor real: converte para WAV 16 kHz mono e roda o Whisper. Nos testes, AUTOEDIT_FAKE_WHISPER aponta para
 // um módulo que exporta async (arquivo) => palavras.
-function makeTranscriber({ userData, log = () => {}, model = "large-v3-turbo", tmpDir, prompt = "" } = {}) {
+function makeTranscriber({ userData, log = () => {}, model = "large-v3-turbo", tmpDir, prompt = "", modo = "normal" } = {}) {
   if (process.env.AUTOEDIT_FAKE_WHISPER) {
     const fake = require(process.env.AUTOEDIT_FAKE_WHISPER);
     return (file, onProgress) => fake(file, onProgress);
@@ -69,9 +69,9 @@ function makeTranscriber({ userData, log = () => {}, model = "large-v3-turbo", t
     const wav = base + "_16k.wav";
     try {
       await media.runFfmpeg(["-i", file, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav]);
-      return await w.transcribe(wav, base, { model, prompt, onProgress: (f, what) => onProgress(f, what) });
+      return await w.transcribe(wav, base, { model, prompt, modo, onProgress: (f, what) => onProgress(f, what) });
     } finally {
-      for (const f of [wav, base + ".json"]) { try { fs.rmSync(f, { force: true }); } catch (_) {} }
+      for (const f of [wav, base + ".json", base + "-frases.json"]) { try { fs.rmSync(f, { force: true }); } catch (_) {} }
     }
   };
 }

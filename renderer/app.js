@@ -73,7 +73,7 @@ const bridge = (cmd, args, timeout) => ipcRenderer.invoke("bridge:request", cmd,
 
 // ---------------------------------------------------------------- vídeo (estado salvo)
 const DEFAULTS = {
-  autoSrt: true, detectRetakes: true, useAI: false, refineAudio: true, dropBlips: true,
+  autoSrt: true, detectRetakes: true, useAI: false, refineAudio: true, dropBlips: true, capMaxWords: 3,
   breathDb: 20, minPause: 0.3, padIn: 0.10, padOut: 0.18, gapSplit: 0.55, markerWords: "corta",
   intro: true, outro: true, overlay: true, overlayAll: false, sfx: true, sfxDb: 0, contentOffset: 1.5,
   alternate: true, overlap: 0.12, bgOn: true, bgPath: null, bgDuration: 0,
@@ -443,7 +443,7 @@ async function runEntender() {
     const w = new Whisper(path.join(S.paths.userData, "whisper"), log);
     const voc = vocab.load(autoDir());
     words = await core("watch.js").exclusive(() => w.transcribe(r.voice16k, path.join(v.dir, "cache", "whisper"), {
-      model: pref.get("whisperModel", "large-v3-turbo"), prompt: voc.dicaWhisper ? vocab.promptText(voc) : "",
+      model: pref.get("whisperModel", "large-v3-turbo"), prompt: voc.dicaWhisper ? vocab.promptText(voc) : "", modo: pref.get("whisperModo", "normal"),
       onProgress: (f, what, d) => progress(0.2 + f * 0.8, what === "transcrição" ? "Transcrevendo" : `Baixando o ${what} (só na 1ª vez)${d && d.total ? ` · ${Math.round(d.got / 2 ** 20)} de ${Math.round(d.total / 2 ** 20)} MB` : ""}`),
     }));
     v.wordsSource = "Whisper";
@@ -453,7 +453,7 @@ async function runEntender() {
   if (clean.length < words.length) log(`${words.length - clean.length} palavra(s) inventada(s) no silêncio removida(s).`);
   v.words = clean;
   v.sync = Transcrever.conferir(clean, env);
-  if (v.sync && !v.sync.ok) log(`⚠ O texto não bate com o áudio: ${v.sync.noSilencio}% das palavras caem em silêncio. Confira antes de decupar.`);
+  if (v.sync && v.sync.nivel === "ruim") log(`⚠ O texto não bate com o áudio: ${v.sync.noSilencio}% das palavras caem em silêncio. Confira antes de decupar.`);
   v.done.decupar = v.done.montagem = v.done.legendas = v.done.publicacao = false;
   log(`Entendido: ${clean.length} palavras (${v.wordsSource}).`);
 }
@@ -657,6 +657,9 @@ async function runMontagem() {
 // ---------- 4. Legendas
 function voiceClips() { return (S.v.montage ? S.v.montage.ranges : []).map((r) => ({ track: r.track || "voiceA", start: r.start, in: r.in, dur: r.dur })); }
 function bodyLegendas(b) {
+  if (window.LegendaFinal) LegendaFinal.body(b); // texto da transcrição do projeto ou TurboScribe da montagem
+  if (S.v.settings.capMaxWords == null) S.v.settings.capMaxWords = 3;
+  opt(b, "number", "capMaxWords", "Máximo de palavras por legenda", "0 = sem limite (só pelos caracteres).");
   opt(b, "number", "capMaxChars", "Máximo de caracteres por legenda");
   opt(b, "toggle", "capUpper", "TUDO EM MAIÚSCULAS");
   opt(b, "toggle", "capStripEllipsis", "Tirar os \"...\" do fim das frases");
@@ -665,7 +668,12 @@ function bodyLegendas(b) {
 async function runLegendas() {
   const v = S.v, s = v.settings;
   if (!v.montage) throw new Error("Faça a etapa 3 (Montagem) primeiro.");
-  const lines = captions.buildCaptions(fixWords(v.words), voiceClips(), { maxChars: s.capMaxChars, upper: s.capUpper, stripEllipsis: s.capStripEllipsis });
+  const capOpts = { maxChars: s.capMaxChars, maxWords: s.capMaxWords ?? 3, upper: s.capUpper, stripEllipsis: s.capStripEllipsis };
+  let lines;
+  if (s.capFonte === "turbo") { // .srt do TurboScribe feito do áudio da montagem final (renderer/legenda-final.js)
+    if (!v.capWords) { log("Exporte o áudio da sequência montada, passe no TurboScribe e importe o .srt dele."); return "pendente"; }
+    lines = captions.buildCaptions(fixWords(v.capWords), [{ track: "voiceA", start: 0, in: 0, dur: 1e9 }], capOpts);
+  } else lines = captions.buildCaptions(fixWords(v.words), voiceClips(), capOpts);
   if (!(await legendasDefinir(lines))) return "pendente"; // legendas-editor.js
   log(`Legendas geradas: ${lines.length} linhas. Revise e clique em "Importar no Premiere".`);
   if (S.runAll) await legendasImportar();

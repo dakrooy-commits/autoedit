@@ -49,7 +49,7 @@
     const v = S.v;
     let p = "";
     try { p = prompt(); } catch (e) { b.insertAdjacentHTML("beforeend", `<div class="empty">${esc(e.message)}</div>`); return; }
-    if (v.sync && !v.sync.ok) b.insertAdjacentHTML("beforeend", `<div class="capwarn">⚠ A transcrição não bate com o áudio (${v.sync.noSilencio}% das palavras em silêncio). Se decupar assim, os cortes vão cair no lugar errado. Volte no Entender e importe o .srt da voz exportada.</div>`);
+    if (v.sync && v.sync.nivel === "ruim") b.insertAdjacentHTML("beforeend", `<div class="capwarn">⚠ A transcrição não bate com o áudio (${v.sync.noSilencio}% das palavras em silêncio). Se decupar assim, os cortes vão cair no lugar errado. Volte no Entender e importe o .srt da voz exportada.</div>`);
     const nl = linhas().length;
     const w = document.createElement("div");
     w.className = "pubflow regflow";

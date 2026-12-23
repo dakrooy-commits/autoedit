@@ -1,0 +1,14 @@
+const assert = require("assert");
+const { buildCaptions } = require("../core/captions.js");
+const txt = "Eu vivi mais na internet do que na rua e durante a minha infância inteira eu sempre ouvia a mesma coisa.";
+const words = txt.split(" ").map((t, i) => ({ text: t, start: i * 0.3, end: i * 0.3 + 0.28 }));
+const id = [{ track: "voiceA", start: 0, in: 0, dur: 1e9 }];
+const L = buildCaptions(words, id, { maxWords: 3 });
+assert(L.every((l) => l.text.split(" ").length <= 3), L.map((l) => l.text).join(" | "));
+const WEAK = /\s(a|o|e|é|da|do|de|na|no|que|pra|um|uma|em)$/i;
+assert(L.slice(0, -1).filter((l) => WEAK.test(l.text)).length <= 1, "quase nenhuma termina em palavrinha: " + L.map((l) => l.text).join(" | "));
+assert.strictEqual(L.map((l) => l.text).join(" "), txt, "não perde nem duplica palavra");
+for (let i = 1; i < L.length; i++) assert(L[i].start >= L[i - 1].end - 1e-9, "sem sobreposição");
+const L0 = buildCaptions(words, id, { maxWords: 0 });
+assert(L0.length < L.length, "0 = sem limite de palavras");
+console.log("captions_words_test ok: " + L.map((l) => l.text).join(" | "));

@@ -203,10 +203,10 @@ class Whisper {
     try { fs.unlinkSync(path.join(this.base, `engine-${kind}.zip.part`)); } catch (_) {}
   }
 
-  run(exe, model, wav16k, outBase, onProgress, prompt) {
+  run(exe, model, wav16k, outBase, onProgress, prompt, modo = "normal", dtw = null) {
     return new Promise((resolve, reject) => {
       const threads = Math.max(2, Math.min(8, require("os").cpus().length - 1));
-      const args = whisperArgs({ model, wav16k, outBase, threads, prompt });
+      const args = whisperArgs({ model, wav16k, outBase, threads, prompt, modo, dtw });
       const p = spawn(exe, args, { cwd: path.dirname(exe), windowsHide: true });
       let log = "";
       const onData = (d) => {
@@ -228,30 +228,84 @@ class Whisper {
 
   // Transcreve e devolve palavras [{text,start,end}].
   // prompt: termos do vocabulário pessoal (opcional; ver vocab.js).
-  async transcribe(wav16k, outBase, { model = "large-v3-turbo", onProgress, prompt } = {}) {
+  async transcribe(wav16k, outBase, { model = "large-v3-turbo", onProgress, prompt, modo = "normal" } = {}) {
     const modelFile = await this.ensureModel(model, onProgress);
     let exe = await this.ensureEngine("cuda", onProgress);
+    const base = modo === "palavra" ? outBase : outBase + "-frases";
+    // tenta com DTW (tempo de palavra mais preciso); se essa versão/modelo não aceitar, roda sem
+    const tentar = async (exeX) => {
+      const dtw = modo === "normal" ? DTW[model] || null : null;
+      try { return await this.run(exeX, modelFile, wav16k, base, onProgress, prompt, modo, dtw); }
+      catch (e) { if (!dtw) throw e; this.log("Sem DTW nesta versão (" + e.message.slice(0, 100) + "). Rodando sem."); return await this.run(exeX, modelFile, wav16k, base, onProgress, prompt, modo, null); }
+    };
     let res;
-    try {
-      res = await this.run(exe, modelFile, wav16k, outBase, onProgress, prompt);
-    } catch (e) {
+    try { res = await tentar(exe); }
+    catch (e) {
       this.log("Não rodou na placa de vídeo (" + e.message.slice(0, 160) + "). Tentando pela CPU...");
       exe = await this.ensureEngine("cpu", onProgress);
-      res = await this.run(exe, modelFile, wav16k, outBase, onProgress, prompt);
+      res = await tentar(exe);
     }
     this.log(res.gpu ? "Transcrição feita na placa de vídeo." : "Transcrição feita pela CPU.");
-    return parseWhisperJson(JSON.parse(fs.readFileSync(res.json, "utf8")));
+    if (modo === "palavra") return parseWhisperJson(JSON.parse(fs.readFileSync(res.json, "utf8")));
+    return parseWhisperFull(fs.readFileSync(res.json));
   }
 }
 
 // Argumentos do whisper-cli. Sem prompt: -mc 0 (não se guia pelo texto anterior,
 // o que evita laços e "limpeza" de retakes). Com prompt: o whisper.cpp 1.7.6 só
 // usa o --prompt se --max-context > 0, então abre um contexto pequeno.
+//
+// Modo "normal" (padrão desde a 3.5): o Whisper transcreve frases inteiras, que é como ele acerta
+// mais o texto, e o JSON completo (-ojf) traz o tempo de cada token; com --dtw, um tempo bem mais
+// preciso. O modo "palavra" (-ml 1 -sow) é o antigo: tempo por palavra, mas pula e erra mais.
 const PROMPT_CONTEXT = 48;
-function whisperArgs({ model, wav16k, outBase, threads, prompt }) {
+const DTW = { "large-v3-turbo": "large.v3.turbo", "large-v3": "large.v3", medium: "medium", small: "small", base: "base", tiny: "tiny" };
+function whisperArgs({ model, wav16k, outBase, threads, prompt, modo = "normal", dtw = null }) {
   const p = String(prompt || "").replace(/\s+/g, " ").trim();
-  return ["-m", model, "-f", wav16k, "-l", "pt", "-ml", "1", "-sow", "-mc", p ? String(PROMPT_CONTEXT) : "0",
-    ...(p ? ["--prompt", p] : []), "-oj", "-of", outBase, "-pp", "-t", String(threads)];
+  const ctx = ["-mc", p ? String(PROMPT_CONTEXT) : "0", ...(p ? ["--prompt", p] : [])];
+  if (modo === "palavra") return ["-m", model, "-f", wav16k, "-l", "pt", "-ml", "1", "-sow", ...ctx, "-oj", "-of", outBase, "-pp", "-t", String(threads)];
+  return ["-m", model, "-f", wav16k, "-l", "pt", ...ctx, ...(dtw ? ["-dtw", dtw] : []), "-ojf", "-of", outBase, "-pp", "-t", String(threads)];
+}
+
+// JSON completo (-ojf): segmentos com tokens. Os tokens vêm em pedaços de bytes (um "ç" pode vir
+// partido em dois tokens), então o arquivo é lido como latin1 e cada palavra é remontada byte a byte.
+const isSpecial = (t) => /^\[_|^<\|/.test(t);
+function parseWhisperFull(buf) {
+  const j = JSON.parse(Buffer.isBuffer(buf) ? buf.toString("latin1") : buf);
+  const segs = j.transcription || [];
+  const words = [];
+  let cur = null;
+  const flush = () => {
+    if (!cur) return;
+    const text = Buffer.from(cur.bytes, "latin1").toString("utf8").trim();
+    if (text) {
+      if (/^[\p{P}]+$/u.test(text) && words.length) { words[words.length - 1].text += text; words[words.length - 1].end = Math.max(words[words.length - 1].end, cur.end); }
+      else words.push({ text, start: cur.start, end: Math.max(cur.end, cur.start + 0.04) });
+    }
+    cur = null;
+  };
+  for (const s of segs) {
+    const toks = s.tokens || [];
+    for (const t of toks) {
+      const raw = String(t.text || "");
+      if (!raw || isSpecial(raw)) continue;
+      const from = t.offsets ? t.offsets.from / 1000 : s.offsets.from / 1000;
+      const to = t.offsets ? t.offsets.to / 1000 : s.offsets.to / 1000;
+      const dtw = typeof t.t_dtw === "number" && t.t_dtw >= 0 ? t.t_dtw / 100 : null;
+      const startT = dtw != null ? dtw : from;
+      // espaço no começo = palavra nova; pontuação sem espaço gruda na anterior
+      if (!cur || raw.startsWith(" ")) { flush(); cur = { bytes: raw, start: startT, end: to }; }
+      else { cur.bytes += raw; cur.end = Math.max(cur.end, to); }
+    }
+    flush(); // segmento novo sempre começa palavra nova
+  }
+  // com DTW o tempo marca o começo de cada palavra: o fim vira o começo da próxima (no máximo +1,2 s)
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i], nx = words[i + 1];
+    if (nx && nx.start > w.start) w.end = Math.min(Math.max(w.end, w.start + 0.08), nx.start, w.start + 1.2);
+    if (!(w.end > w.start)) w.end = w.start + 0.08;
+  }
+  return words;
 }
 
 // Saída do whisper-cli -oj com -ml 1 -sow: um segmento por palavra.
@@ -294,4 +348,4 @@ function dropHallucinations(words, env, thresholdDb, slack = 0) {
   });
 }
 
-module.exports = { Whisper, whisperArgs, parseWhisperJson, dropHallucinations, download, dirSize, MODELS, ENGINES };
+module.exports = { Whisper, whisperArgs, parseWhisperJson, parseWhisperFull, dropHallucinations, download, dirSize, MODELS, ENGINES };
