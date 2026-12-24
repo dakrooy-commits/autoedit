@@ -140,10 +140,10 @@ const ppro = {
   ClipProjectItem: { cast: (x) => x },
   TickTime: { createWithSeconds: (s) => T(s) },
   SequenceEditor: { getEditor: (seq) => ({
-    createOverwriteItemAction: (clip, t, vi, ai) => () => {
+    createOverwriteItemAction: (clip, t, vi, ai) => { if (process.env.FAKE_REJECT_AUDIO0 && ai === 0) throw new Error("Invalid parameter."); return () => {
       state.placed.push({ seq: seq.name, clip: clip.name, start: t.seconds, track: vi });
-      if (seq.V && seq.V[vi]) { const its = []; seq.V[vi] = track([...(state.placed.filter((x) => x.seq === seq.name && x.track === vi).map((x) => ({ getProjectItem: async () => ({ name: x.clip }), getStartTime: async () => T(x.start), getEndTime: async () => T(x.start + 3.5), getInPoint: async () => T(0) })))]); }
-    },
+      if (seq.V && seq.V[vi]) { seq.V[vi] = track([...(state.placed.filter((x) => x.seq === seq.name && x.track === vi).map((x) => ({ getProjectItem: async () => ({ name: x.clip }), getStartTime: async () => T(x.start), getEndTime: async () => T(x.start + 3.5), getInPoint: async () => T(0) })))]); }
+    }; },
   }) },
   Constants: { TrackItemType: { EMPTY: 0, CLIP: 1 }, MediaType: { VIDEO: "V", AUDIO: "A" } },
 };

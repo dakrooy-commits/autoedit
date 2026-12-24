@@ -1,7 +1,7 @@
 // AutoEdit Ponte: recebe comandos do programa AutoEdit e executa no Premiere.
 const ppro = require("premierepro");
 const uxp = require("uxp");
-const VERSION = "2.2.0";
+const VERSION = "2.2.1";
 const PORT = 39217;
 
 const $ = (id) => document.getElementById(id);
@@ -310,8 +310,9 @@ async function placeInserts({ sequenceName, items, bin = "AutoEdit/inserts" }) {
   const seq = sequenceName ? await findSequence(p, { name: sequenceName }) : await p.getActiveSequence();
   if (!seq) throw new Error(`não achei a sequência "${sequenceName}"`);
   if (!ppro.SequenceEditor || typeof ppro.SequenceEditor.getEditor !== "function") throw new Error("este Premiere não deixa colocar clipes pela extensão (precisa do 25.6 ou mais novo)");
-  const target = await findBin(p, bin, true);
-  await p.importFiles(items.map((i) => i.path), true, target, false);
+  const etapa = async (nome, fn) => { try { return await fn(); } catch (e) { throw new Error(`${nome}: ${e.message || e}`); } };
+  const target = await etapa("criar o bin", () => findBin(p, bin, true));
+  await etapa("importar os inserts", () => p.importFiles(items.map((i) => i.path), true, target, false));
   const base = (f) => String(f).split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
   const itemsInBin = Array.from(await target.getItems());
   const acha = (f) => itemsInBin.find((it) => base(it.name) === base(f) || it.name === base(f) + ".mov");
@@ -325,25 +326,43 @@ async function placeInserts({ sequenceName, items, bin = "AutoEdit/inserts" }) {
     occ.push(r);
   }
   const livre = (ti, a, b) => !occ[ti].some(([x, y]) => x < b - 0.01 && y > a + 0.01);
-  const editor = ppro.SequenceEditor.getEditor(seq);
-  const plano = [];
+  const editor = await etapa("abrir o editor da sequência", () => ppro.SequenceEditor.getEditor(seq));
+  const nA = typeof seq.getAudioTrackCount === "function" ? await seq.getAudioTrackCount() : 1;
+  const contar = async (ti) => { try { return (await listClips(await seq.getVideoTrack(ti))).length; } catch (_) { return -1; } };
+  const resultado = [];
+  const tentativas = [];
   for (const it of items) {
     const pi = acha(it.path);
     if (!pi) throw new Error("não achei no projeto o arquivo importado " + base(it.path));
     let ti = -1;
     for (let k = nV - 1; k >= 1; k--) if (livre(k, it.start, it.start + it.dur)) { ti = k; break; }
     if (ti < 0) throw new Error(`não tem trilha de vídeo livre em ${it.start.toFixed(1)} s. No Premiere, clique com o direito na área das trilhas › Adicionar trilha (uma vazia no topo) e tente de novo.`);
+    // O Premiere às vezes recusa um dos parâmetros ("Invalid parameter"): tenta as combinações
+    // (item como ClipProjectItem ou não; trilha de áudio 0, -1 ou a última) e confere na timeline se entrou.
+    let cast = null;
+    try { cast = ppro.ClipProjectItem && ppro.ClipProjectItem.cast ? ppro.ClipProjectItem.cast(pi) : null; } catch (_) {}
+    const quando = await etapa("criar o tempo", () => ppro.TickTime.createWithSeconds(Number(it.start)));
+    const variantes = [];
+    for (const clip of [cast, pi].filter(Boolean)) for (const ai of [0, -1, Math.max(0, nA - 1), nA]) variantes.push({ clip, ai, nome: `${clip === cast ? "ClipProjectItem" : "ProjectItem"}, áudio ${ai}` });
+    const antes = await contar(ti);
+    let foi = null;
+    for (const va of variantes) {
+      try {
+        let ok = false;
+        p.lockedAccess(() => {
+          ok = p.executeTransaction((ca) => { ca.addAction(editor.createOverwriteItemAction(va.clip, quando, ti, va.ai)); }, "AutoEdit: insert do bloco");
+        });
+        const depois = await contar(ti);
+        if (ok === false || (antes >= 0 && depois >= 0 && depois <= antes)) { tentativas.push(`${va.nome}: não entrou`); continue; }
+        foi = va.nome; break;
+      } catch (e) { tentativas.push(`${va.nome}: ${e.message || e}`); }
+    }
+    if (!foi) throw new Error("o Premiere não aceitou colocar o insert na timeline. Tentativas: " + tentativas.slice(0, 8).join(" | "));
+    log("insert em V" + (ti + 1) + " (" + foi + ")");
     occ[ti].push([it.start, it.start + it.dur]);
-    const clip = ppro.ClipProjectItem && ppro.ClipProjectItem.cast ? ppro.ClipProjectItem.cast(pi) || pi : pi;
-    plano.push({ clip, start: it.start, ti });
+    resultado.push({ ti, como: foi });
   }
-  let ok = false;
-  p.lockedAccess(() => {
-    ok = p.executeTransaction((ca) => {
-      for (const x of plano) ca.addAction(editor.createOverwriteItemAction(x.clip, ppro.TickTime.createWithSeconds(x.start), x.ti, 0));
-    }, "AutoEdit: inserts dos blocos");
-  });
-  return { ok: ok !== false, count: plano.length, tracks: plano.map((x) => x.ti) };
+  return { ok: true, count: resultado.length, tracks: resultado.map((x) => x.ti), como: resultado.map((x) => x.como) };
 }
 
 async function reload() {

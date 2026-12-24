@@ -8,8 +8,8 @@ P="$HOME/Documents/AutoEdit/plugin-ponte"
 mkdir -p "$P" "$HOME/gravacoes" "$HOME/build/resources" "$HOME/Programas/AutoEdit/resources"
 # plugin "velho" (2.0.5) já carregado no Premiere
 cp build-res/plugin-ponte/* "$P/"
-sed -i 's/const VERSION = "2.2.0"/const VERSION = "2.0.5"/' "$P/main.js"
-sed -i 's/"version": "2.2.0"/"version": "2.0.5"/' "$P/manifest.json"
+sed -i 's/const VERSION = "2.2.1"/const VERSION = "2.0.5"/' "$P/main.js"
+sed -i 's/"version": "2.2.1"/"version": "2.0.5"/' "$P/manifest.json"
 export FAKE_PLUGIN_DIR="$P"
 # áudios na pasta vigiada
 ffmpeg -v error -f lavfi -i sine=frequency=440:duration=8 -af "volume='if(lt(mod(t,1),0.7),4,0.01)':eval=frame" -ac 1 "$HOME/gravacoes/take 1.wav"

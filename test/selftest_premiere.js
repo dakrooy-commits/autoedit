@@ -13,9 +13,9 @@ module.exports = async (S, api, log) => {
     ok(await until(() => S.bridge.connected && S.bridge.info && S.bridge.info.sequence), "Premiere conectado");
 
     // ---- plugin velho (2.0.5) se recarrega sozinho com o 2.2.0 copiado para Documentos
-    ok(await until(() => st().reloads >= 1 && S.bridge.info.plugin === "2.2.0", 20000), `plugin recarregou sozinho: ${st().plugin} (reloads ${st().reloads})`);
+    ok(await until(() => st().reloads >= 1 && S.bridge.info.plugin === "2.2.1", 20000), `plugin recarregou sozinho: ${st().plugin} (reloads ${st().reloads})`);
     ok(S.bridge.info.caps && S.bridge.info.caps.moveToBin && S.bridge.info.caps.deleteSequence && S.bridge.info.caps.listSequences, "ping informa as capacidades: " + JSON.stringify(S.bridge.info.caps));
-    ok(await until(() => /atualizado para 2\.2\.0/.test(document.getElementById("pvToasts").textContent)), "aviso: plugin atualizado");
+    ok(await until(() => /atualizado para 2\.2\.1/.test(document.getElementById("pvToasts").textContent)), "aviso: plugin atualizado");
 
     // ---- botão Atualizar (GitHub falso com a 9.0.0)
     ok(await until(() => !document.getElementById("btnUpdate").classList.contains("hidden")), "botão Atualizar apareceu na lateral");
