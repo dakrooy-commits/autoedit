@@ -121,8 +121,8 @@ module.exports = async (S, api, log) => {
 
     // ---------------- 5. Legendas editáveis
     const nImp = fake().imported.length;
-    S.step = 3; api.renderEdit();
-    ok(await api.runStep(3), "4. Legendas geradas");
+    S.step = 4; api.renderEdit();
+    ok(await api.runStep(4), "4. Legendas geradas");
     ok(fake().imported.length === nImp, "legendas: gerar NÃO importa sozinho");
     const L = S.v.captions;
     const n0 = L.length;
@@ -159,7 +159,7 @@ module.exports = async (S, api, log) => {
     const dir = S.v.dir, snap = JSON.stringify(S.v.captions);
     api.loadVideo(dir);
     ok(JSON.stringify(S.v.captions) === snap && S.v.captionsEdited, "legendas: edições salvas no estado do vídeo (reabrir mantém)");
-    S.step = 3; api.renderEdit();
+    S.step = 4; api.renderEdit();
     $(".captools [data-op=import]").click();
     ok(await until(() => fake().imported.length > nImp), "legendas: Importar no Premiere");
     const srtPath = fake().imported.filter((p) => p.endsWith(".srt")).pop();
@@ -174,9 +174,9 @@ module.exports = async (S, api, log) => {
     await shot("legendas-importado");
 
     // ---------------- 6. Publicação por prompt
-    S.step = 4; api.renderEdit();
+    S.step = 5; api.renderEdit();
     ok(/Copiar prompt/.test($("#stepRun").textContent), "publicação: botão da etapa é Copiar prompt (API desligada)");
-    ok(await api.runStep(4) && !S.v.done.publicacao, "publicação: copiar prompt não marca como pronto ainda");
+    ok(await api.runStep(5) && !S.v.done.publicacao, "publicação: copiar prompt não marca como pronto ainda");
     const prompt = F.lastCopied;
     ok(/Roteiro final/.test(prompt) && /\[0:0\d\]/.test(prompt) && /"capitulos"/.test(prompt) && /dakrooy/.test(prompt), `publicação: prompt copiado (${prompt.length} caracteres)`);
     await shot("publicacao-prompt");
@@ -188,7 +188,7 @@ module.exports = async (S, api, log) => {
     ok(document.querySelectorAll(".pubtitle").length === 2 && /0:00 As férias/.test($("#pubDescP").value) && $(".pavisos"), "publicação: títulos, descrição com capítulos e avisos na tela");
     await shot("publicacao");
     ta.value = "";
-    api.loadVideo(S.v.dir); S.step = 4; api.renderEdit();
+    api.loadVideo(S.v.dir); S.step = 5; api.renderEdit();
     ok($("#pubAnswer").value.includes("Two Hours") && document.querySelectorAll(".pubtitle").length === 2, "publicação: reabrir mantém resposta e resultado");
     $("#pubAnswer").value = "sei lá";
     $('.pubflow [data-a="read"]').click();

@@ -37,11 +37,11 @@ const leitor = es.jsonReader(path.join(dir, "autoedit.json"));
 let a = es.lerAutoedit(leitor);
 assert.ok(a.instalado && a.online && a.exe === "/opt/autoedit");
 assert.strictEqual(a.videos[0].postId, "p1");
-assert.deepStrictEqual(a.videos[0].steps, { entender: "feito", decupar: "feito", montagem: "erro", legendas: "pendente", publicacao: "pendente" });
-assert.strictEqual(a.videos[0].progress, 0.4);
-ok("AutoEdit → autoedit.json → Estúdio vê 2 de 5 etapas e o erro na Montagem");
+assert.deepStrictEqual(a.videos[0].steps, { entender: "feito", decupar: "feito", montagem: "erro", blocos: "pendente", legendas: "pendente", publicacao: "pendente" });
+assert.strictEqual(a.videos[0].progress, 0.33);
+ok("AutoEdit → autoedit.json → Estúdio vê 2 de 6 etapas e o erro na Montagem");
 
-estado.done = { entender: true, decupar: true, montagem: true, legendas: true, publicacao: true }; estado.stepErr = {};
+estado.done = { entender: true, decupar: true, montagem: true, blocos: true, legendas: true, publicacao: true }; estado.stepErr = {};
 estado.montage = { total: 612.4 }; estado.publish = { titulos: ["T1", "T2"], descricao: "Desc", capitulos: [{ tempo: "0:00", titulo: "Intro" }, { tempo: "1:30", titulo: "Meio" }] };
 fs.writeFileSync(path.join(vdir, "estado.json"), JSON.stringify(estado));
 fs.utimesSync(path.join(vdir, "estado.json"), new Date(), new Date(Date.now() + 2000));

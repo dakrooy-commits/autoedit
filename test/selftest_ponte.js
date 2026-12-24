@@ -55,17 +55,19 @@ module.exports = async (S, api, log) => {
       titulos: ["Eu mudei minhas férias", "O desafio das 2 horas", "Parei de desperdiçar as férias"], descricao: "Neste vídeo eu conto...", tags: ["férias"] }) }] }) });
     localStorage.setItem("ae.apiKey", "sk-ant-teste");
     S.v.settings.bgOn = false;
-    for (let i = 0; i < 5; i++) {
-      ok(await api.runStep(i), `etapa ${i + 1}`);
-      if (i === 4) { // publicação pelo caminho padrão: copiar o prompt e colar a resposta do Claude
-        S.step = 4; api.renderEdit(); await new Promise((r) => setTimeout(r, 300));
+    const KEYS = ["entender", "decupar", "montagem", "blocos", "legendas", "publicacao"];
+    for (let i = 0; i < KEYS.length; i++) {
+      if (KEYS[i] === "blocos") { S.v.done.blocos = true; api.saveVideo(); } // inserts têm autoteste próprio
+      else ok(await api.runStep(i), `etapa ${i + 1}`);
+      if (KEYS[i] === "publicacao") { // publicação pelo caminho padrão: copiar o prompt e colar a resposta do Claude
+        S.step = 5; api.renderEdit(); await new Promise((r) => setTimeout(r, 300));
         const ta = document.querySelector("#pubAnswer");
         ok(!!ta, "  caixa para colar a resposta");
         ta.value = "```json\n" + JSON.stringify({ capitulos: [{ tempo: "0:00", titulo: "As férias" }, { tempo: "2:10", titulo: "Two Hours Project" }, { tempo: "5:00", titulo: "As 3 regras" }],
           titulos: ["Eu mudei minhas férias", "O desafio das 2 horas", "Parei de desperdiçar as férias"], descricao: "Neste vídeo eu conto...", tags: ["férias"] }) + "\n```";
         document.querySelector('.pubflow [data-a="read"]').click();
       }
-      const k = ["entender", "decupar", "montagem", "legendas", "publicacao"][i];
+      const k = KEYS[i];
       ok(await until(() => { const v = autoedit().videos.find((x) => x.postId === "p-ferias"); return v && v.steps[k] === "feito"; }, 3000), `  progresso de "${k}" chegou no autoedit.json`);
     }
     const v = autoedit().videos.find((x) => x.postId === "p-ferias");
@@ -77,11 +79,11 @@ module.exports = async (S, api, log) => {
     // erro numa etapa aparece como "erro"
     const bridgeWas = S.bridge.connected;
     const vv = S.v; const keepMontage = vv.montage; vv.montage = null;
-    ok(!(await api.runStep(3)), "legendas sem montagem falha (de propósito)");
+    ok(!(await api.runStep(4)), "legendas sem montagem falha (de propósito)");
     ok(await until(() => autoedit().videos.find((x) => x.postId === "p-ferias").steps.legendas === "feito"), "  (a etapa feita antes continua feita)");
     vv.montage = keepMontage; vv.done.legendas = false; api.saveVideo();
     ok(await until(() => autoedit().videos.find((x) => x.postId === "p-ferias").steps.legendas === "erro"), "etapa com erro vira \"erro\" no autoedit.json");
-    ok(await api.runStep(3) && await until(() => autoedit().videos.find((x) => x.postId === "p-ferias").steps.legendas === "feito"), "refazer a etapa limpa o erro");
+    ok(await api.runStep(4) && await until(() => autoedit().videos.find((x) => x.postId === "p-ferias").steps.legendas === "feito"), "refazer a etapa limpa o erro");
     void bridgeWas;
 
     // o Estúdio pede para abrir um post que já tem vídeo

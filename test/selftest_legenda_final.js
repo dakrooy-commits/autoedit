@@ -13,9 +13,9 @@ module.exports = async (S, api, log) => {
     S.v.settings.bgOn = false;
     ok(await api.runStep(0) && await api.runStep(1) && await api.runStep(2), "Entender, Decupar e Montagem");
     window.__fluxo = Object.assign(window.__fluxo || {}, { autoConfirm: true });
-    ok(await api.runStep(3) && S.v.captions.length > 50, `Legendas do projeto: ${S.v.captions.length} linhas`);
+    ok(await api.runStep(4) && S.v.captions.length > 50, `Legendas do projeto: ${S.v.captions.length} linhas`);
     ok(S.v.captions.every((c) => c.text.split(/\s+/).length <= 3), "nenhuma legenda com mais de 3 palavras");
-    S.step = 3; api.renderEdit(); await wait(150);
+    S.step = 4; api.renderEdit(); await wait(150);
     $('.regtabs [data-f="turbo"]').click(); await wait(150);
     ok(/Exporte o áudio da montagem/.test($("#pEdit").textContent), "aba TurboScribe da montagem");
     await shot("aba");
@@ -32,7 +32,7 @@ module.exports = async (S, api, log) => {
     const srt = path.join(process.env.HOME, "final.srt");
     fs.writeFileSync(srt, "1\n00:00:01,500 --> 00:00:05,000\nEu vivi mais na internet do que na rua\n\n2\n00:00:05,200 --> 00:00:09,000\ne durante a minha infância inteira eu sempre ouvia a mesma coisa.\n");
     await LegendaFinal.importar(srt);
-    ok(await api.runStep(3), "Legendas com o texto do TurboScribe");
+    ok(await api.runStep(4), "Legendas com o texto do TurboScribe");
     const L = S.v.captions;
     ok(L[0].start >= 1.4 && L.every((c) => c.text.split(/\s+/).length <= 3) && L.map((c) => c.text).join(" ").startsWith("Eu vivi mais na internet"), "texto do TurboScribe, no tempo da montagem, até 3 palavras: " + L.slice(0, 4).map((c) => c.text).join(" | "));
     let e1 = ""; const longo = path.join(process.env.HOME, "longo.srt"); fs.writeFileSync(longo, "1\n00:10:00,000 --> 00:10:02,000\noi\n");

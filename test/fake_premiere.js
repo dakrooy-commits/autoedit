@@ -12,7 +12,7 @@ const PORT = Number(process.env.AUTOEDIT_PORT || 39217);
 const PLUGIN_DIR = process.env.FAKE_PLUGIN_DIR || path.join(__dirname, "..", "build-res", "plugin-ponte");
 const VOICE = process.env.FAKE_VOICE || "/tmp/apptest/voz_bruta.wav";
 const NO = new Set(String(process.env.FAKE_CAPS || "").split(",").filter((x) => x.startsWith("-")).map((x) => x.slice(1)));
-const state = { imported: [], active: "Sequência 01", seeks: [], sequences: [], bins: {}, moved: [], deleted: [], renamed: [], reloads: 0, plugin: null };
+const state = { placed: [], imported: [], active: "Sequência 01", seeks: [], sequences: [], bins: {}, moved: [], deleted: [], renamed: [], reloads: 0, plugin: null };
 fs.mkdirSync(path.dirname(OUT), { recursive: true });
 
 const el = () => ({ textContent: "", className: "" });
@@ -92,12 +92,16 @@ const project = {
   importFiles: async (paths, suppress, target) => {
     state.imported.push(...paths);
     for (const p of paths) {
-      if (!/\.xml$/i.test(p)) continue;
+      if (!/\.xml$/i.test(p)) { (target || root).items.push({ name: path.basename(p.replace(/\\/g, "/")), getMediaFilePath: async () => p }); continue; }
       // como o Premiere: cria um bin com o nome do .xml e a sequência dentro
       const bin = new Folder(path.basename(p.replace(/\\/g, "/")).replace(/\.xml$/i, ""), target || root);
       (target || root).items.push(bin);
       const n = xmlSeqName(p);
-      if (n) makeSeq(n, bin);
+      // como a montagem: V1 gameplay inteira, V2 overlay inteiro, V3 vazia (lugar dos inserts)
+      const fake = (nm) => ({ name: nm, getMediaFilePath: async () => "/tmp/" + nm });
+      const full = (nm) => ({ getProjectItem: async () => fake(nm), getStartTime: async () => T(0), getEndTime: async () => T(600), getInPoint: async () => T(0) });
+      const VV = [track([full("gameplay.mp4")]), track([full("overlay.png")]), track([])];
+      if (n) makeSeq(n, bin, { V: VV, getVideoTrackCount: async () => VV.length, getVideoTrack: async (i) => VV[i], getAudioTrackCount: async () => 0, getAudioTrack: async () => track([]) });
     }
     dump(); return true;
   },
@@ -135,6 +139,12 @@ const ppro = {
   ProjectItem: { cast: (x) => x },
   ClipProjectItem: { cast: (x) => x },
   TickTime: { createWithSeconds: (s) => T(s) },
+  SequenceEditor: { getEditor: (seq) => ({
+    createOverwriteItemAction: (clip, t, vi, ai) => () => {
+      state.placed.push({ seq: seq.name, clip: clip.name, start: t.seconds, track: vi });
+      if (seq.V && seq.V[vi]) { const its = []; seq.V[vi] = track([...(state.placed.filter((x) => x.seq === seq.name && x.track === vi).map((x) => ({ getProjectItem: async () => ({ name: x.clip }), getStartTime: async () => T(x.start), getEndTime: async () => T(x.start + 3.5), getInPoint: async () => T(0) })))]); }
+    },
+  }) },
   Constants: { TrackItemType: { EMPTY: 0, CLIP: 1 }, MediaType: { VIDEO: "V", AUDIO: "A" } },
 };
 const orig = Module._load;

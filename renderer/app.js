@@ -79,7 +79,7 @@ const DEFAULTS = {
   alternate: true, overlap: 0.12, bgOn: true, bgPath: null, bgDuration: 0,
   capMaxChars: 32, capUpper: false, capStripEllipsis: true,
 };
-const STEP_KEYS = ["entender", "decupar", "montagem", "legendas", "publicacao"];
+const STEP_KEYS = ["entender", "decupar", "montagem", "blocos", "legendas", "publicacao"];
 
 function newVideo(seq, source = "premiere") {
   const safe = (seq.name || "Video").replace(/[^\wÀ-ú\- ]+/g, "").trim() || "Video";
@@ -214,8 +214,8 @@ function renderHome() {
   for (const r of rec) {
     const el = document.createElement("div");
     el.className = "item";
-    el.innerHTML = `<div class="thumb">${ic("doc")}</div><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">${r.seq ? "Sequência · " + esc(r.seq) + " · " : ""}${r.done} de 5 etapas · ${new Date(r.updatedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</div></div><button class="btn sm del" title="Excluir este projeto" aria-label="Excluir ${esc(r.name)}">Excluir</button>${ic("chev")}`;
-    el.onclick = () => { loadVideo(r.dir); S.step = Math.min(4, r.done); showPage("pEdit"); };
+    el.innerHTML = `<div class="thumb">${ic("doc")}</div><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">${r.seq ? "Sequência · " + esc(r.seq) + " · " : ""}${r.done} de ${STEPS.length} etapas · ${new Date(r.updatedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</div></div><button class="btn sm del" title="Excluir este projeto" aria-label="Excluir ${esc(r.name)}">Excluir</button>${ic("chev")}`;
+    el.onclick = () => { loadVideo(r.dir); S.step = Math.min(STEPS.length - 1, r.done); showPage("pEdit"); };
     el.querySelector(".del").onclick = (e) => { e.stopPropagation(); excluirProjeto(r); };
     box.append(el);
   }
@@ -275,6 +275,7 @@ const STEPS = [
   { key: "entender", name: "Entender o vídeo", desc: "Junta a voz da sequência e transcreve cada palavra com o tempo dela.", action: "Analisar vídeo", run: runEntender, body: bodyEntender },
   { key: "decupar", name: "Decupar", desc: "Tira retakes, começos falsos, erros e comentários fora do roteiro. Você revisa frase por frase.", get action() { return window.Registro && Registro.ativo() ? "Copiar transcrição" : "Decupar"; }, run: runDecupar, body: bodyDecupar },
   { key: "montagem", name: "Montagem", desc: "Cria uma sequência nova no Premiere com os cortes, intro, final, overlay, efeito e gameplay de fundo.", action: "Montar no Premiere", run: runMontagem, body: bodyMontagem },
+  { key: "blocos", name: "Blocos e inserts", desc: "Acha as trocas de bloco no vídeo montado, você revisa nome e frase, e as telas de título entram direto na timeline.", get action() { return S.v && S.v.blocos && S.v.blocos.length ? "Gerar inserts" : "Copiar roteiro"; }, run: () => window.Blocos.run(), body: (b) => window.Blocos.body(b) },
   { key: "legendas", name: "Legendas", desc: "Gera as legendas alinhadas com o vídeo cortado. Você revisa aqui e importa no Premiere.", action: "Gerar legendas", run: runLegendas, body: bodyLegendas },
   { key: "publicacao", name: "Publicação", desc: "Capítulos com os tempos reais do vídeo final, títulos e descrição.", get action() { return pubUsaApi() ? "Gerar" : "Copiar prompt"; }, run: runPublicacao, body: bodyPublicacao },
 ];
@@ -295,7 +296,7 @@ function renderEdit() {
     li.onclick = () => { S.step = i; renderEdit(); };
     list.append(li);
   });
-  $("stepsCount").textContent = `${v ? STEP_KEYS.filter((k) => v.done[k]).length : 0} de 5 prontas`;
+  $("stepsCount").textContent = `${v ? STEP_KEYS.filter((k) => v.done[k]).length : 0} de ${STEPS.length} prontas`;
   Ponte.renderLink(); // post do Estúdio (renderer/ponte.js)
   renderPanel();
 }

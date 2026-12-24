@@ -260,7 +260,7 @@ function buildXmeml(cfg) {
 
   const vXml = bgXml + videoTracks
     .map((tr) => `<track>${tr.map((c) => clipXml(c, "video")).join("")}<enabled>TRUE</enabled><locked>FALSE</locked></track>`)
-    .join("");
+    .join("") + `<track><enabled>TRUE</enabled><locked>FALSE</locked></track>`; // trilha vazia no topo: lugar dos inserts dos blocos
   const aXml = audioTracks
     .map((tr) => `<track>${tr.map((c) => clipXml(c, "audio")).join("")}<enabled>TRUE</enabled><locked>FALSE</locked><outputchannelindex>1</outputchannelindex></track>`)
     .join("");

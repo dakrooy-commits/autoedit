@@ -3,7 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const STEP_KEYS = ["entender", "decupar", "montagem", "legendas", "publicacao"];
+const STEP_KEYS = ["entender", "decupar", "montagem", "blocos", "legendas", "publicacao"];
 const ONLINE_MS = 15000; // heartbeat do outro programa mais velho que isso = fechado
 
 function ponteDir(appData) {

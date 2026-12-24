@@ -1,7 +1,7 @@
 // AutoEdit Ponte: recebe comandos do programa AutoEdit e executa no Premiere.
 const ppro = require("premierepro");
 const uxp = require("uxp");
-const VERSION = "2.1.0";
+const VERSION = "2.2.0";
 const PORT = 39217;
 
 const $ = (id) => document.getElementById(id);
@@ -303,6 +303,49 @@ async function deleteSequence({ name, guid, protect }) {
 }
 
 // Recarrega o próprio código do disco (depois que o programa copiou a versão nova).
+// Inserts dos blocos: importa os .mov e põe cada um na sequência, no tempo certo, na trilha de vídeo
+// MAIS ALTA que estiver livre naquele trecho (a API do Premiere não cria trilha nova).
+async function placeInserts({ sequenceName, items, bin = "AutoEdit/inserts" }) {
+  const p = await project();
+  const seq = sequenceName ? await findSequence(p, { name: sequenceName }) : await p.getActiveSequence();
+  if (!seq) throw new Error(`não achei a sequência "${sequenceName}"`);
+  if (!ppro.SequenceEditor || typeof ppro.SequenceEditor.getEditor !== "function") throw new Error("este Premiere não deixa colocar clipes pela extensão (precisa do 25.6 ou mais novo)");
+  const target = await findBin(p, bin, true);
+  await p.importFiles(items.map((i) => i.path), true, target, false);
+  const base = (f) => String(f).split(/[\\/]/).pop().replace(/\.[^.]+$/, "");
+  const itemsInBin = Array.from(await target.getItems());
+  const acha = (f) => itemsInBin.find((it) => base(it.name) === base(f) || it.name === base(f) + ".mov");
+  // ocupação de cada trilha de vídeo
+  const nV = await seq.getVideoTrackCount();
+  const occ = [];
+  for (let ti = 0; ti < nV; ti++) {
+    const tr = await seq.getVideoTrack(ti);
+    const r = [];
+    for (const it of await listClips(tr)) { try { r.push([(await it.getStartTime()).seconds, (await it.getEndTime()).seconds]); } catch (_) {} }
+    occ.push(r);
+  }
+  const livre = (ti, a, b) => !occ[ti].some(([x, y]) => x < b - 0.01 && y > a + 0.01);
+  const editor = ppro.SequenceEditor.getEditor(seq);
+  const plano = [];
+  for (const it of items) {
+    const pi = acha(it.path);
+    if (!pi) throw new Error("não achei no projeto o arquivo importado " + base(it.path));
+    let ti = -1;
+    for (let k = nV - 1; k >= 1; k--) if (livre(k, it.start, it.start + it.dur)) { ti = k; break; }
+    if (ti < 0) throw new Error(`não tem trilha de vídeo livre em ${it.start.toFixed(1)} s. No Premiere, clique com o direito na área das trilhas › Adicionar trilha (uma vazia no topo) e tente de novo.`);
+    occ[ti].push([it.start, it.start + it.dur]);
+    const clip = ppro.ClipProjectItem && ppro.ClipProjectItem.cast ? ppro.ClipProjectItem.cast(pi) || pi : pi;
+    plano.push({ clip, start: it.start, ti });
+  }
+  let ok = false;
+  p.lockedAccess(() => {
+    ok = p.executeTransaction((ca) => {
+      for (const x of plano) ca.addAction(editor.createOverwriteItemAction(x.clip, ppro.TickTime.createWithSeconds(x.start), x.ti, 0));
+    }, "AutoEdit: inserts dos blocos");
+  });
+  return { ok: ok !== false, count: plano.length, tracks: plano.map((x) => x.ti) };
+}
+
 async function reload() {
   if (typeof location === "undefined" || !location || typeof location.reload !== "function") throw new Error("este painel não sabe se recarregar");
   setTimeout(() => {
@@ -322,6 +365,7 @@ const COMMANDS = {
   moveToBin,
   renameSequence,
   deleteSequence,
+  placeInserts,
   reload,
 };
 

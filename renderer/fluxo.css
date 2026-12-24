@@ -112,3 +112,15 @@
 .lrow.recolocou .tag { background: #3d6b4f; color: #fff; }
 .lrow .lt { flex: none; color: #fb3c79; font: 600 12px "Plus Jakarta Sans", sans-serif; }
 .lrow .ctx { color: #8f8898; }
+
+/* Blocos e inserts */
+.blist { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.brow { display: grid; grid-template-columns: auto 82px 1fr auto; gap: 10px; align-items: center; background: #2b282f; border-radius: 14px; padding: 10px 12px; }
+.brow.off { opacity: .5; }
+.brow .btime { font: 600 14px "Plus Jakarta Sans", sans-serif; text-align: center; background: #37333c; color: #fb3c79; border: 1px solid #4a4550; border-radius: 10px; padding: 8px 6px; }
+.brow .bfields { display: flex; flex-direction: column; gap: 6px; }
+.brow .bfields label { display: grid; grid-template-columns: 120px 1fr; align-items: center; font-size: 12px; color: #a59fad; }
+.brow .bfields input { background: #37333c; color: #fff; border: 1px solid #4a4550; border-radius: 10px; padding: 7px 10px; font: 500 14px "Plus Jakarta Sans", sans-serif; }
+.brow input:focus-visible { outline: 2px solid #fb3c79; outline-offset: 1px; }
+.bdur { width: 64px; background: #37333c; color: #fff; border: 1px solid #4a4550; border-radius: 8px; padding: 4px 6px; }
+.bprev { width: 100%; max-width: 640px; aspect-ratio: 16/9; border-radius: 14px; display: block; margin: 8px 0 12px; background: #1c1b1f; }

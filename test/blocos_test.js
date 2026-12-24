@@ -1,0 +1,25 @@
+const assert = require("assert");
+const B = require("../core/blocos.js");
+// voz original: um arquivo; a montagem final pegou 10–20 s (em 0 s) e 40–50 s (em 10 s) — em outra ordem dá no mesmo
+const orig = [{ path: "voz.wav", start: 0, end: 100, in: 0 }];
+const fin = [{ type: "audio", path: "voz.wav", srcIn: 40, seqStart: 10, seqEnd: 20 }, { type: "audio", path: "voz.wav", srcIn: 10, seqStart: 0, seqEnd: 10 }, { type: "video", path: "gp.mp4", track: 0, srcIn: 5, seqStart: 0, seqEnd: 30 }];
+const words = []; for (let t = 0; t < 100; t += 1) words.push({ text: "p" + t + (t % 5 === 4 ? "." : ""), start: t, end: t + 0.8 });
+const fw = B.originalToFinal(words, orig, fin);
+assert.deepStrictEqual(fw.map((w) => w.text).slice(0, 3), ["p10", "p11", "p12"]);
+assert(Math.abs(fw.find((w) => w.text === "p40").start - 10) < 0.01, "p40 cai em 10 s da versão final");
+assert(!fw.some((w) => w.text === "p30"), "palavra cortada some");
+const lines = B.scriptLines(fw);
+const p = B.buildPrompt(lines, { titulo: "Teste" });
+assert(/L1 \[0:00\]/.test(p) && /"blocos"/.test(p) && /abertura/.test(p));
+const L3 = lines[2];
+const r = B.parseBlocos('Pronto.\n```json\n{"blocos":[{"linha":' + L3.n + ',"nome":"Bloco *1*","frase":"O problema nunca foi o *tutorial*."},{"linha":999,"nome":"x"}]}\n```', lines);
+assert.strictEqual(r.blocos.length, 1); assert.strictEqual(r.avisos.length, 1);
+assert.strictEqual(r.blocos[0].t, Math.round(L3.start * 100) / 100);
+assert.strictEqual(r.blocos[0].frase, "O problema nunca foi o *tutorial*", "tira o ponto final");
+assert.deepStrictEqual(B.markup("Texto *simples* sobre o *bloco*").map((x) => [x.text, x.pink]), [["Texto ", false], ["simples", true], [" sobre o ", false], ["bloco", true]]);
+assert.strictEqual(B.parseTime("1:23.5"), 83.5); assert.strictEqual(B.parseTime("83,5"), 83.5); assert.strictEqual(B.parseTime("abc"), null);
+assert.strictEqual(B.fmtTime(83.5), "1:23.5");
+const gp = B.gameplayPieces(fin, 12, 15.5);
+assert.deepStrictEqual(gp, [{ path: "gp.mp4", src: 17, len: 3.5, at: 0 }]);
+assert.throws(() => B.parseBlocos("nada", lines), /Não achei o JSON/);
+console.log("blocos_test ok");

@@ -24,7 +24,7 @@ module.exports = async (S, api, log) => {
     ok(s.imported.some((p) => p.endsWith(".xml")) && s.active === "Minhas férias - AutoEdit", "Premiere recebeu e abriu a sequência montada");
     const xml = fs.readFileSync(s.imported.find((p) => p.endsWith(".xml")), "utf8");
     ok(xml.includes("gameplay.mp4") && xml.includes("Intro.mov") && xml.includes("overlay.png") && xml.includes("score_tally.wav"), "XML com gameplay, intro, overlay e efeito");
-    ok(await api.runStep(3), "4. Legendas");
+    ok(await api.runStep(4), "4. Legendas");
     await window.legendasImportar(); // as legendas agora são revisadas antes de importar
     s = st();
     const srt = fs.readFileSync(s.imported.find((p) => p.endsWith(".srt")), "utf8");
@@ -35,7 +35,7 @@ module.exports = async (S, api, log) => {
       titulos: ["Eu mudei minhas férias", "O desafio das 2 horas", "Parei de desperdiçar as férias"], descricao: "Neste vídeo eu conto...", tags: ["férias"] }) }] }) });
     localStorage.setItem("ae.apiKey", "sk-ant-teste");
     localStorage.setItem("ae.pubApi", "1"); // caminho pela API (Avançado)
-    ok(await api.runStep(4), "5. Publicação");
+    ok(await api.runStep(5), "5. Publicação");
     // ouvir no Premiere: clique numa frase move o playhead da sequência original
     await api.seekPremiere(42);
     await wait(300);
