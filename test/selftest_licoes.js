@@ -37,7 +37,8 @@ module.exports = async (S, api, log) => {
     const rec = lc.spans.find((s) => s.tipo === "recolocou");
     ok(rec && l2.text.includes(rec.texto.split(" ")[0]), "o que recoloquei é a linha 2: " + (rec && rec.texto.slice(0, 50)));
     const cut = lc.spans.find((s) => s.tipo === "cortou");
-    ok(cut && cut.start >= tirado[0] - 0.5 && cut.end <= tirado[1] + 0.5, "o que cortei é o trecho que tirei");
+    ok(cut && cut.start < tirado[1] && cut.end > tirado[0], "a linha marcada como cortada é a do trecho que tirei");
+    ok(lc.spans.filter((s) => s.tipo === "cortou").length === 1, "nenhum corte falso nas outras linhas");
     const arq = path.join(S.paths.documents, "AutoEdit", "licoes.jsonl");
     ok(fs.existsSync(arq) && fs.readFileSync(arq, "utf8").includes("recolocou"), "lições salvas em licoes.jsonl");
     await shot("comparado");

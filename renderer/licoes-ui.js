@@ -28,14 +28,14 @@
     w.className = "pubflow licoes";
     const lc = v.licao;
     const lista = lc && lc.spans.length
-      ? `<div class="licoes-list">${lc.spans.slice(0, 40).map((s) => `<div class="lrow ${s.tipo}"><span class="tag">${s.tipo === "cortou" ? "você cortou" : "você recolocou"}</span><span class="lt" title="Tempo na gravação original">${fmt(s.start)}</span><span class="txt"><span class="ctx">…${esc(s.antes.split(" ").slice(-4).join(" "))}</span> <b>${esc(s.texto)}</b> <span class="ctx">${esc(s.depois.split(" ").slice(0, 4).join(" "))}…</span></span></div>`).join("")}${lc.spans.length > 40 ? `<div class="muted small">+ ${lc.spans.length - 40}</div>` : ""}</div>`
+      ? `<div class="licoes-list">${lc.spans.slice(0, 40).map((s) => `<div class="lrow ${s.tipo}"><span class="tag">${s.tipo === "cortou" ? "você cortou" : "você recolocou"}${s.parcial ? ` ~${s.fracao}%` : ""}</span><span class="lt" title="Tempo na gravação original">${fmt(s.start)}</span><span class="txt"><span class="ctx">…${esc(s.antes.split(" ").slice(-4).join(" "))}</span> <b>${esc(s.texto)}</b> <span class="ctx">${esc(s.depois.split(" ").slice(0, 4).join(" "))}…</span></span></div>`).join("")}${lc.spans.length > 40 ? `<div class="muted small">+ ${lc.spans.length - 40}</div>` : ""}</div>`
       : lc ? `<div class="result">Nenhuma diferença de conteúdo: a decupagem saiu igual à sua edição. 🎉</div>` : "";
     w.innerHTML = `
       <div class="pstep"><div class="pnum">✦</div><div class="grow">
         <h3>Aprender com a minha edição</h3>
         <p class="muted">Corrigiu a sequência montada à mão? Deixe ela aberta no Premiere e clique aqui. O app compara com o que ele entregou e guarda suas correções: elas vão junto nos próximos prompts de decupagem.</p>
         <div class="prow"><button class="btn pink" data-a="cmp">${lc ? "Comparar de novo" : "Comparar com a minha edição"}</button>${lc && lc.spans.length ? `<button class="btn" data-a="copy">Copiar análise pro Claude</button>` : ""}<span class="grow"></span><span class="perr" role="alert"></span></div>
-        ${lc ? `<div class="muted small">${lc.totalCortou} palavras cortadas por você · ${lc.totalRecolocou} recolocadas · ${new Date(lc.at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</div>` : ""}
+        ${lc ? `<div class="muted small">${lc.spans.filter((s) => s.tipo === "cortou").length} trechos cortados por você · ${lc.spans.filter((s) => s.tipo === "recolocou").length} recolocados · ${new Date(lc.at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}</div>` : ""}
         ${lista}
       </div></div>`;
     b.append(w);

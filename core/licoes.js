@@ -32,30 +32,39 @@ function finalToOriginal(origVoice, finalLayers) {
 
 const inside = (iv, t) => { for (const [a, b] of iv) { if (t < a) return false; if (t <= b) return true; } return false; };
 
-// words: palavras no tempo original; ours: segmentos que o AutoEdit montou; finalIv: o que ficou na edição final
+// Comparação POR LINHA (não por palavra): o tempo das palavras do Whisper pode vir espremido
+// (7 palavras em 1 s e a fala de verdade logo depois, como "fala sem texto"). Cada linha vale do
+// começo dela até o começo da próxima linha com texto (a "fala sem texto" grudada entra junto),
+// e mede-se quanto desse trecho ficou na montagem do app e quanto ficou na edição final.
+function overlap(iv, a, b) { let t = 0; for (const [x, y] of iv) { if (y <= a) continue; if (x >= b) break; t += Math.min(b, y) - Math.max(a, x); } return t; }
+
 function compare({ words, ours, finalIv, phrases }) {
   const oursIv = merge(ours.map((s) => [s.start, s.end]));
-  const cls = words.map((w) => {
-    const m = (w.start + w.end) / 2;
-    const a = inside(oursIv, m), b = inside(finalIv, m);
-    return a && !b ? "cortou" : !a && b ? "recolocou" : null;
-  });
-  const lineOf = (t) => (phrases || []).find((p) => t >= p.start - 0.05 && t <= p.end + 0.05);
-  const spans = [];
-  for (let i = 0; i < words.length; i++) {
-    if (!cls[i]) continue;
-    let j = i; while (j + 1 < words.length && cls[j + 1] === cls[i]) j++;
-    const ws = words.slice(i, j + 1);
-    const dur = ws[ws.length - 1].end - ws[0].start;
-    // 1 palavra curtinha na borda = ajuste fino de corte, não é decisão de conteúdo
-    if (ws.length > 1 || dur >= 0.35) {
-      const p = lineOf(ws[0].start);
-      const ctxA = words.slice(Math.max(0, i - 8), i).map((w) => w.text).join(" ");
-      const ctxB = words.slice(j + 1, j + 9).map((w) => w.text).join(" ");
-      spans.push({ tipo: cls[i], texto: ws.map((w) => w.text).join(" "), start: ws[0].start, end: ws[ws.length - 1].end, linha: p && (p.linha || p.id + 1), antes: ctxA, depois: ctxB, palavras: ws.length });
-    }
-    i = j;
+  // linhas: as frases do projeto (registro: uma por linha); sem frases, blocos por pausa
+  let linhas = (phrases || []).filter((p) => p.text != null).map((p) => ({ start: p.start, end: p.end, text: p.text, gap: !!p.gap, linha: p.linha || p.id + 1 }));
+  if (!linhas.length) linhas = [{ start: 0, end: Infinity, text: words.map((w) => w.text).join(" "), linha: 1 }];
+  linhas.sort((a, b) => a.start - b.start);
+  const blocos = [];
+  for (const l of linhas) {
+    if (l.gap && blocos.length) { blocos[blocos.length - 1].gapAte = l.end; continue; }
+    blocos.push({ ...l });
   }
+  blocos.forEach((b, i) => { b.ate = i + 1 < blocos.length ? blocos[i + 1].start : Math.max(b.end, b.gapAte || 0) + 1; });
+  const ctx = (i, dir) => { const o = blocos[i + dir]; if (!o) return ""; const ws = String(o.text).split(" "); return dir < 0 ? ws.slice(-6).join(" ") : ws.slice(0, 6).join(" "); };
+  const spans = [];
+  blocos.forEach((b, i) => {
+    const a = b.start, z = b.ate;
+    const nos = overlap(oursIv, a, z), dele = overlap(finalIv, a, z);
+    const tirou = nos - dele, pos = dele - nos;
+    // ajuste fino de borda e sobreposição de áudio não contam
+    if (tirou >= 0.5 && tirou >= nos * 0.35) {
+      const parte = dele > nos * 0.15;
+      spans.push({ tipo: "cortou", texto: b.text, parcial: parte, fracao: Math.round((tirou / nos) * 100), start: a, end: z, linha: b.linha, antes: ctx(i, -1), depois: ctx(i, 1), palavras: Math.max(1, Math.round(String(b.text).split(" ").length * (tirou / Math.max(nos, 0.01)))) });
+    } else if (pos >= 0.5 && pos >= Math.max(dele, 0.01) * 0.35) {
+      const parte = nos > dele * 0.15;
+      spans.push({ tipo: "recolocou", texto: b.text, parcial: parte, fracao: Math.round((pos / dele) * 100), start: a, end: z, linha: b.linha, antes: ctx(i, -1), depois: ctx(i, 1), palavras: Math.max(1, Math.round(String(b.text).split(" ").length * (pos / Math.max(dele, 0.01)))) });
+    }
+  });
   const totalCortou = spans.filter((s) => s.tipo === "cortou").reduce((n, s) => n + s.palavras, 0);
   const totalRecolocou = spans.filter((s) => s.tipo === "recolocou").reduce((n, s) => n + s.palavras, 0);
   return { spans, totalCortou, totalRecolocou, palavras: words.length };
@@ -68,7 +77,7 @@ function save(autoDir, video, spans) {
   // refazer a comparação do mesmo vídeo substitui as lições antigas dele
   const old = load(autoDir).filter((l) => l.video !== video);
   const now = new Date().toISOString();
-  const lines = [...old, ...spans.map((s) => ({ video, data: now, tipo: s.tipo, texto: s.texto, antes: s.antes, depois: s.depois }))];
+  const lines = [...old, ...spans.map((s) => ({ video, data: now, tipo: s.tipo, parcial: !!s.parcial, texto: s.texto, antes: s.antes, depois: s.depois }))];
   fs.mkdirSync(autoDir, { recursive: true });
   fs.writeFileSync(f + ".tmp", lines.map((l) => JSON.stringify(l)).join("\n") + (lines.length ? "\n" : ""));
   fs.renameSync(f + ".tmp", f);
@@ -82,16 +91,16 @@ function load(autoDir) {
 function promptSection(licoes, max = 30) {
   if (!licoes.length) return "";
   const recentes = licoes.slice(-max);
-  const fmt = (l) => `- ${l.tipo === "cortou" ? "Eu CORTEI (você tinha deixado)" : "Eu RECOLOQUEI (você tinha cortado)"}: «${l.texto}»  —  contexto: …${l.antes} [${l.texto}] ${l.depois}…`;
+  const fmt = (l) => `- ${l.tipo === "cortou" ? "Eu CORTEI (você tinha deixado)" : "Eu RECOLOQUEI (você tinha cortado)"}${l.parcial ? " parte de" : ""}: «${l.texto}»  —  contexto: …${l.antes} [${l.texto}] ${l.depois}…`;
   return `\nCORREÇÕES QUE EU FIZ À MÃO NAS ÚLTIMAS DECUPAGENS (aprenda com elas e não repita esses erros):\n${recentes.map(fmt).join("\n")}\n`;
 }
 
 // texto para colar no chat e pedir uma análise do que melhorar
 function analysisPrompt(video, r) {
-  const list = r.spans.map((s) => `- [${s.tipo === "cortou" ? "CORTEI" : "RECOLOQUEI"}]${s.linha ? ` L${s.linha}` : ""}: «${s.texto}»  (…${s.antes} [${s.texto}] ${s.depois}…)`).join("\n");
-  return `Você fez a decupagem do meu vídeo "${video}" pelo registro. Depois eu corrigi a sequência à mão no Premiere. Comparando palavra por palavra:
-- eu cortei mais ${r.totalCortou} palavras que você tinha deixado
-- eu recoloquei ${r.totalRecolocou} palavras que você tinha cortado
+  const list = r.spans.map((s) => `- [${s.tipo === "cortou" ? "CORTEI" : "RECOLOQUEI"}${s.parcial ? ` ~${s.fracao}% DE` : ""}]${s.linha ? ` L${s.linha}` : ""}: «${s.texto}»  (…${s.antes} [${s.texto}] ${s.depois}…)`).join("\n");
+  return `Você fez a decupagem do meu vídeo "${video}" pelo registro. Depois eu corrigi a sequência à mão no Premiere. Comparando linha por linha:
+- eu cortei ${r.spans.filter((s) => s.tipo === "cortou").length} trechos que você tinha deixado (umas ${r.totalCortou} palavras)
+- eu recoloquei ${r.spans.filter((s) => s.tipo === "recolocou").length} trechos que você tinha cortado (umas ${r.totalRecolocou} palavras)
 
 Correções:
 ${list || "(nenhuma)"}

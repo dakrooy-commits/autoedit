@@ -449,7 +449,12 @@ async function runEntender() {
     v.wordsSource = "Whisper";
     } // premiere
   }
-  const clean = fixWords(pl.cleanWords(words, env, v.settings));
+  let clean = fixWords(pl.cleanWords(words, env, v.settings));
+  if (v.wordsSource === "Whisper" && env && v.settings.realinhar !== false) { // palavras espremidas → em cima da fala real (core/realinhar.js)
+    const r = core("realinhar.js").realinhar(clean, env);
+    if (r.mexidas) log(`Tempo das palavras ajustado em ${r.mexidas} trecho(s) onde o Whisper tinha espremido a fala.`);
+    clean = r.words;
+  }
   if (clean.length < words.length) log(`${words.length - clean.length} palavra(s) inventada(s) no silêncio removida(s).`);
   v.words = clean;
   v.sync = Transcrever.conferir(clean, env);
